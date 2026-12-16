@@ -125,7 +125,7 @@ void settings_defaults(void) {
     CFG.hdr_date = CFG.hdr_speed = CFG.hdr_equity = CFG.hdr_return = 1;
     CFG.f_options = CFG.f_short = CFG.f_news = CFG.f_leaders = 1;
     CFG.start_cash = 3; CFG.custom_cash = 50000000;
-    CFG.ports = 14; CFG.operators = 20;
+    CFG.ports = 14; CFG.operators = 6;
 }
 
 static int clampv(int v, int lo, int hi) { return v < lo ? lo : v > hi ? hi : v; }
@@ -144,11 +144,10 @@ void settings_apply(void) {
     CFG.speed = clampv(CFG.speed, 0, 15);
     CFG.key_repeat = clampv(CFG.key_repeat, 0, 3);
     CFG.cpu_speed = clampv(CFG.cpu_speed, 0, NUM_CPU - 1);
-    CFG.reinvest = clampv(CFG.reinvest, 0, 2);
     CFG.start_cash = clampv(CFG.start_cash, 0, NUM_START_CASH - 1);
     CFG.custom_cash = clampv(CFG.custom_cash, CUSTOM_CASH_MIN, CUSTOM_CASH_MAX);
     CFG.ports = clampv(CFG.ports, 8, 24);
-    CFG.operators = clampv(CFG.operators, 12, 40);
+    CFG.operators = clampv(CFG.operators, 3, 15);
     CFG.harbor = clampv(CFG.harbor, 0, 6);
     CFG.fleet = clampv(CFG.fleet, 0, 6);
     KEY_REPEAT_MS = REPEAT_MS[CFG.key_repeat];
@@ -179,7 +178,6 @@ static const char *const CASHK[] = { "5m", "10m", "25m", "50m", "100m", "250m", 
 static const char *const CPUK[] = { "125", "150", "200", "250", "276", "300" };
 static const char *const FONTK[] = { "spleen", "tamzen", "gohu", "crisp" };
 static const char *const CHARTK[] = { "standard", "hollow", "colourblind" };
-static const char *const REINK[] = { "off", "index", "deleverage" };
 static const char *const AUTOK[] = { "off", "5", "10", "20", "50" };
 static const char *const SPEEDK[] = { "x0.25", "x0.5", "x1", "x1.5", "x2", "x3", "x4", "x6", "x8", "x12", "x16", "x20", "x30", "x50", "x100", "max" };
 
@@ -202,12 +200,12 @@ static const Key KEYS[] = {
     B("header_speed", "Header: speed", 0, hdr_speed, 0),
     B("header_cash", "Header: cash", 0, hdr_cash, 0),
     B("header_equity", "Header: net worth", 0, hdr_equity, 0),
-    B("header_day_pl", "Header: day P&L", 0, hdr_daypl, 0),
+    B("header_day_pl", "Header: month P&L", 0, hdr_daypl, 0),
     B("header_return", "Header: return", 0, hdr_return, 0),
     B("sound", "Sound", "sound: master switch", sound, 1),
     N("volume", "Volume", "volume: 1-10", volume, 1, 10, 1),
-    B("sound_trades", "Sound: trades", 0, s_trade, 1),
-    B("sound_fills", "Sound: order fills", 0, s_fill, 1),
+    B("sound_trades", "Sound: deals", 0, s_trade, 1),
+    B("sound_fills", "Sound: deliveries", 0, s_fill, 1),
     B("sound_alerts", "Sound: alerts", 0, s_alert, 1),
     B("sound_news", "Sound: news", 0, s_news, 1),
     B("sound_bankrupt", "Sound: bankruptcies", 0, s_bankrupt, 1),
@@ -218,21 +216,18 @@ static const Key KEYS[] = {
     B("cpu_dynamic", "CPU dynamic boost", "cpu_dynamic: 150 MHz when idle, cpu_mhz when the clock runs fast or saving", cpu_dynamic, 2),
     E("key_repeat", "Key repeat", "key_repeat: off slow normal fast (held arrow keys)", key_repeat, REPK, 2),
     E("start_speed", "Start speed", "start_speed: x0.25 .. max", speed, SPEEDK, 2),
-    B("auto_pause", "Auto-pause on events", "auto_pause: stop the clock on margin calls, alerts, big events and goals", autopause, 2),
-    B("pause_on_fill", "Pause on order fills", 0, autopause_fill, 2),
+    B("auto_pause", "Auto-pause on events", "auto_pause: stop the clock on breakdowns, big events and cash trouble", autopause, 2),
+    B("pause_on_arrival", "Pause on ship idle", 0, autopause_fill, 2),
     E("autosave", "Autosave every N days", "autosave: off 5 10 20 50 (days)", autosave, AUTOK, 2),
     B("save_on_menu", "Save on menu", 0, save_on_menu, 2),
     B("confirm_overwrite", "Confirm overwrite", 0, confirm_overwrite, 2),
     N("quick_slot", "F5 quick-save slot", "quick_slot: 1-8", quick_slot, 1, 8, 2),
-    B("options", "Options", "features (apply to the game in progress too)", f_options, 3),
-    B("short_and_margin", "Shorting & margin", 0, f_short, 3),
-    B("market_news", "Market news", 0, f_news, 3),
-    B("league", "Operators league tab", 0, f_leaders, 3),
-    E("reinvest", "Reinvest idle cash", "reinvest: off, index (idle cash buys HTVI), deleverage (HTVI pays down margin debt)", reinvest, REINK, 3),
+    B("market_news", "Daily rate news", "features (apply to the game in progress too)", f_news, 3),
+    B("league", "Rivals league tab", 0, f_leaders, 3),
     E("start_cash", "Start cash", "world defaults for new games", start_cash, CASHK, 4),
     N("custom_cash", "Custom cash", "custom_cash: used when start_cash=custom", custom_cash, CUSTOM_CASH_MIN, CUSTOM_CASH_MAX, 4),
     N("ports", "Ports", "ports: 8-24", ports, 8, 24, 4),
-    N("operators", "AI operators", "operators: 12-40", operators, 12, 40, 4),
+    N("rivals", "AI rival lines", "rivals: 3-15", operators, 3, 15, 4),
     N("harbor", "Starting berths", "harbor: berths you own at the start, 0-6", harbor, 0, 6, 4),
     N("fleet", "Starting ships", "fleet: ships you own at the start, 0-6", fleet, 0, 6, 4),
 };

@@ -1,7 +1,7 @@
-/* The user interface: ten main screens on the number keys, full-screen
- * views opened from them, the order ticket and the ':' command line.
- * Layout and conventions follow PicoMarket: 53 x 26 text cells, row 0 the
- * header, row 1 the tabs, rows 2-23 the page, row 24 messages, row 25 keys. */
+/* The user interface: ten management screens on the number keys, a pick
+ * list popup, and the ':' command line. Layout and conventions follow
+ * PicoMarket: 53 x 26 text cells, row 0 the header, row 1 the tabs,
+ * rows 2-23 the page, row 24 messages, row 25 keys. */
 #pragma once
 #include "game.h"
 #include "gfx.h"
@@ -9,17 +9,10 @@
 #include "settings.h"
 
 /* the ten tabs on keys 1-0, then screens reached by other keys */
-enum { SCR_MARKET, SCR_ASSET, SCR_PORT, SCR_ROUTES, SCR_FLEET, SCR_PORTS, SCR_NEWS, SCR_ORDERS,
-       SCR_OPS, SCR_ECON, NUM_SCR,
-       SCR_LOG = 50, SCR_SAVES, SCR_HELP,
-       SCR_MENU = 100, SCR_NEWGAME, SCR_SETTINGS, SCR_CHART, SCR_CHAIN, SCR_HEAT, SCR_ANALYTICS,
-       SCR_SCEN, SCR_GOAL, SCR_EDIT };
-
-/* market filters and sorts */
-enum { F_ALL, F_RATES, F_SLOTS, F_FUEL, F_INDEX, F_WATCH, NUM_F };
-enum { SORT_LIST, SORT_CHG, SORT_MOM, SORT_VOL, SORT_PRICE, SORT_CONG, NUM_SORT };
-/* asset screen: what it shows */
-enum { AM_INSTR, AM_VESSEL, AM_PORT, AM_LANE, NUM_AM };
+enum { SCR_COMPANY, SCR_ROUTES, SCR_FLEET, SCR_YARD, SCR_DEALS, SCR_PORTS, SCR_MAP, SCR_RIVALS,
+       SCR_BANK, SCR_NEWS, NUM_SCR,
+       SCR_SAVES = 50, SCR_HELP,
+       SCR_MENU = 100, SCR_NEWGAME, SCR_SETTINGS };
 
 typedef struct {
     int screen, back;
@@ -27,17 +20,19 @@ typedef struct {
     uint32_t next_tick;
     int dirty;
 
-    /* market */
-    int filter, sort, sort_rev, msel, mscroll, mview;
-    /* asset */
-    int cur, amode, vcur, pcur, lcur, range, candles;
-    /* portfolio, lists */
-    int pview, psel, pscroll;
-    int nscroll, nfilter, lscroll, ltape, osel, opsel, opsort, opsort_rev, opdetail;
-    int eco_view, cal_scroll, hpage, ssel;
-    int heat_mode, heat_sel;
-    /* management screens */
-    int rsel, rscroll, rsort, rsort_rev, fsel, fscroll, psel2, pscroll2;
+    /* lists: selection and scroll per screen */
+    int rsel, rscroll;                 /* routes */
+    int redit;                         /* route editor: -1 closed, -2 new route, else route index */
+    uint8_t ed_stops[MAX_STOPS];
+    int ed_n, ed_sel, ed_hull, ed_size;
+    int fsel, fscroll, fdetail;        /* fleet */
+    int yview, ysel, yhull, ysize, yengine, yrefits, yport;   /* shipyard */
+    int dview, dsel, dscroll;          /* contracts */
+    int psel, pscroll, pdetail;        /* ports */
+    int map_route, map_labels;         /* map */
+    int vsel, vdetail;                 /* rivals */
+    int nview, nscroll;                /* news / log / economy */
+    int hpage, ssel;
     /* menus */
     int menu_sel, ng_sel;
     NewGameOpts ng;
@@ -56,27 +51,10 @@ typedef struct {
     char cmd_hist[4][64];
     int cmd_hn, cmd_hsel;
 
-    /* order ticket */
-    int t_on, t_field, t_edit;
-    Order t;
-    char t_buf[16];
-    int t_amend;
-
     int last_day_autosave;
-
-    /* settings */
     int set_sel, set_scroll;
-    /* saves: slot waiting for a second key to confirm */
-    int confirm_slot, confirm_key;
-    /* full chart */
-    int ch_range, ch_cursor, ch_ma;
-    /* options chain */
-    int op_exp, op_row, op_put, op_qty;
-    /* scenarios */
-    int scn_sel, scn_scroll, scn_typing;
-    char scn_code[32];
-    int ed_sel, ed_typing;
-    int ed_custom;           /* editing an existing file */
+    int confirm_slot, confirm_key;     /* saves: slot waiting for a second key */
+    int confirm_sell;                  /* fleet: ship waiting for a second S, -1 none */
 } UI;
 
 extern UI U;
@@ -84,9 +62,7 @@ extern UI U;
 /* ui.c */
 void ui_msg(int col, const char *fmt, ...);
 int  ui_save(int slot);
-void ui_goto_asset(int ai);
 void draw_header(void);
-void draw_chart(int x, int y, int w, int h, int ai, int days, int candles, int vol);
 void draw_series(int x, int y, int w, int h, const float *ring, int n, int color);
 void draw_bar(int col, int row, int width, float frac, int color);
 void hl_row(int row, int bg);
@@ -94,59 +70,58 @@ void draw_keys(int col, int row, const char *s);
 void ui_title(const char *title, const char *note, int note_col);
 void section(int row, const char *title);
 int  pct_color(float v);
+int  cong_color(float c);
+int  cond_color(float c);
 void fmt_pct(char *b, float v);
-int  visible_assets(int *out);
-int  asset_color(const Asset *a);
-void step_asset(int dir);
 int  in_game_screen(void);
 void features_changed(void);
-int  bars_available(int ai);
-void bar_at(int ai, int k, int n, float *o, float *h, float *l, float *c);
-int  cong_color(float c);
+void scroll_to(int sel, int *scroll, int rows);
+int  list_key(int k, int *sel, int n);  /* Up/Dn/PgUp/PgDn/Home/End on a list */
 
-/* ui_screens.c: market, asset, portfolio, news, log, orders */
-void scr_market(void);   int key_market(int k);
-void scr_asset(void);    int key_asset(int k);
-void scr_port(void);     int key_port(int k);
+/* the player's ships and routes, in list order */
+int  my_ship(int k);                   /* k-th ship index, -1 */
+int  my_ships(void);
+int  my_ship_no(int si);               /* 1-based number shown on screens, 0 = not mine */
+int  my_route(int k);
+int  my_routes(void);
+int  my_route_no(int ri);
+void ship_where(const Ship *s, char *b, int len);
+
+/* pick list popup */
+typedef void (*PickFn)(int val);
+void pick_open(const char *title, PickFn fn);
+void pick_add(int val, const char *fmt, ...);
+int  pick_on(void);
+void pick_draw(void);
+int  pick_key(int k);
+
+/* ui_company.c: company, rivals, bank, news */
+void scr_company(void);  int key_company(int k);
+void scr_rivals(void);   int key_rivals(int k);
+void scr_bank(void);     int key_bank(int k);
 void scr_news(void);     int key_news(int k);
-void scr_log(void);      int key_log(int k);
-void scr_orders(void);   int key_orders(int k);
-int  player_vessel(int k);       /* k-th vessel of the player, -1 */
-int  player_vessels(void);
 
-/* ui_more.c: operators, economy, saves, help, menu, new game, settings */
-void scr_ops(void);      int key_ops(int k);
-void scr_econ(void);     int key_econ(int k);
+/* ui_routes.c: routes and the loop editor, map */
+void scr_routes(void);   int key_routes(int k);
+void scr_map(void);      int key_map(int k);
+void route_editor_open(int ri);
+
+/* ui_fleet.c: fleet, shipyard */
+void scr_fleet(void);    int key_fleet(int k);
+void scr_yard(void);     int key_yard(int k);
+
+/* ui_ports.c: contracts, ports */
+void scr_deals(void);    int key_deals(int k);
+void scr_ports(void);    int key_ports(int k);
+
+/* ui_more.c: saves, help, menu, new game, settings */
 void scr_saves(void);    int key_saves(int k);
 void scr_help(void);     int key_help(int k);
 void scr_menu(void);     int key_menu(int k);
 void scr_newgame(void);  int key_newgame(int k);
 void scr_settings(void); int key_settings(int k);
-int  slot_title(int slot, char *b, int len);
 
-/* ui_manage.c: route, fleet and port management */
-void scr_routes(void);   int key_routes(int k);
-void scr_fleet(void);    int key_fleet(int k);
-void scr_ports(void);    int key_ports(int k);
-int  manage_popup_on(void);
-
-/* ui_extra.c: full chart, options chain, heatmap, analytics */
-void scr_chart(void);    int key_chart(int k);
-void scr_chain(void);    int key_chain(int k);
-void scr_heat(void);     int key_heat(int k);
-void scr_analytics(void); int key_analytics(int k);
-
-/* ui_scen.c */
-void scr_scen(void);     int key_scen(int k);
-void scr_goal(void);     int key_goal(int k);
-void scr_edit(void);     int key_edit(int k);
-void scen_open(void);
-
-/* ui_trade.c */
-void ticket_open(int ai, int side);
-void ticket_amend(Order *o);
-void ticket_draw(void);
-int  ticket_key(int k);
+/* ui_cmd.c */
 void cmd_draw(void);
 int  cmd_key(int k);
 void run_command(const char *line);

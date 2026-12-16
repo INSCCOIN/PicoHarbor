@@ -42,7 +42,7 @@ int tones;
 static void sd_path(char *b, const char *name) { snprintf(b, 512, "%s/PicoHarbor/%s", sd_root, name); }
 int plat_fs_ready(void) {
     if (no_sd) return 0;
-    char cmd[600]; snprintf(cmd, sizeof cmd, "mkdir -p %s/PicoHarbor/Challenges", sd_root);
+    char cmd[600]; snprintf(cmd, sizeof cmd, "mkdir -p %s/PicoHarbor", sd_root);
     return system(cmd) == 0;
 }
 void plat_fs_rescan(void) {}
@@ -116,23 +116,22 @@ static int run_script(const char *fn) {
         else if (!strcmp(line, "wait")) run_frames(atoi(arg));
         else if (!strcmp(line, "ticks")) { int n = atoi(arg); for (int i = 0; i < n; i++) sim_tick(); EV.flags = 0; U.dirty = 1; ui_frame(); }
         else if (!strcmp(line, "shot")) { U.dirty = 1; ui_frame(); shot(arg); printf("wrote %s\n", arg); }
-        else if (!strcmp(line, "world")) {   /* world SEED PORTS OPS HARBOR FLEET */
-            NewGameOpts o = { 1, 50e6, 14, 20, 2, 3 };
-            sscanf(arg, "%u %d %d %d %d", &o.seed, &o.nports, &o.nops, &o.harbor, &o.fleet);
-            world_new(&o); memset(&G.scn, 0, sizeof G.scn); start_world(); U.screen = SCR_MARKET; U.dirty = 1; ui_frame();
+        else if (!strcmp(line, "world")) {   /* world SEED PORTS RIVALS HARBOR FLEET */
+            NewGameOpts o = { 1, 50e6, 14, 6, 2, 3 };
+            sscanf(arg, "%u %d %d %d %d", &o.seed, &o.nports, &o.nais, &o.harbor, &o.fleet);
+            world_new(&o); start_world(); U.dirty = 1; ui_frame();
         }
-        else if (!strcmp(line, "resave")) { Custom c; int ok = custom_load(arg, &c); if (ok) ok = custom_save(&c); printf("resave %s: %d\n", arg, ok); }
-        else if (!strcmp(line, "scenlist")) { scen_open(); U.dirty = 1; ui_frame(); }
-        else if (!strcmp(line, "scenario")) { scn_start(atoi(arg)); start_world(); U.dirty = 1; ui_frame(); }
+        else if (!strcmp(line, "screen")) { U.screen = atoi(arg); U.dirty = 1; ui_frame(); }
         else if (!strcmp(line, "save")) printf("save %d: %d\n", atoi(arg), save_game(atoi(arg)));
         else if (!strcmp(line, "load")) { printf("load %d: %d\n", atoi(arg), load_game(atoi(arg))); start_world(); U.dirty = 1; ui_frame(); }
         else if (!strcmp(line, "theme")) { CFG.theme = atoi(arg); settings_apply(); U.dirty = 1; ui_frame(); }
         else if (!strcmp(line, "font")) { CFG.font = atoi(arg); settings_apply(); U.dirty = 1; ui_frame(); }
-        else if (!strcmp(line, "berths")) { for (int b = 0; b < G.nberths; b += 7) printf("berth %d %s fee %.1fk price %.0fk calls %.1f earned %.0fk\n", b, G.port[G.berth[b].port].code, G.port[G.berth[b].port].fee, berth_price_k(G.berth[b].port), G.berth[b].calls, G.berth[b].earned); }
-        else if (!strcmp(line, "daily")) { int n = atoi(arg); for (int d = 0; d < n; d++) { for (int h = 0; h < 24; h++) sim_tick(); double vv = 0; for (int i = 0; i < G.nvessels; i++) if (G.v[i].owner == 0) vv += G.v[i].value * 1000.0; printf("d%d eq %.1fM cash %.1fM fleet %.1fM vessels %.1fM VSLX %.2f\n", G.day, equity_of(0) / 1e6, G.op[0].cash / 1e6, fleet_value(0) / 1e6, vv / 1e6, G.a[asset_of(K_VSL, 0, 0, 0)].price); } }
-        else if (!strcmp(line, "ships")) { for (int i = 0; i < G.nvessels; i++) { const Vessel *v = &G.v[i]; if (v->owner != 0) continue; printf("V%d %s %s sz%d %s cond %.2f age %d sp %s ytd %.0fk maint %.0fk brk %d voy %d\n", i, v->name, COM_CODE[v->type], v->size, VS_NAME[v->state], v->cond, v->age, SP_NAME[v->speed], v->pnl_ytd, v->maint_k, v->breakdowns, v->voyages); } }
-        else if (!strcmp(line, "print")) printf("day %d hour %d eq %.0f cash %.0f screen %d ships %d berths %d msg '%s'\n",
-            G.day, G.hour, equity_of(0), G.op[0].cash, U.screen, vessel_count(0), berth_count(0), U.msg);
+        else if (!strcmp(line, "days")) { int n = atoi(arg); for (int i = 0; i < n * HOURS_PER_DAY; i++) sim_tick(); EV.flags = 0; U.dirty = 1; ui_frame(); }
+        else if (!strcmp(line, "ships")) {
+            for (int i = 0; i < G.nships; i++) { const Ship *v = &G.s[i]; if (v->owner != 0) continue;
+                printf("#%d %s %s %s %s cond %.2f age %d sp %s ytd %.0fk load %.2f brk %d calls %d\n", my_ship_no(i), v->name, HT_CODE[v->hull], SZ_NAME[v->size], VS_NAME[v->state], v->cond, v->age, SP_NAME[v->speed], v->pnl_ytd, v->load, v->breakdowns, v->voyages); } }
+        else if (!strcmp(line, "print")) printf("day %d hour %d nw %.0f cash %.0f screen %d ships %d routes %d berths %d msg '%s'\n",
+            G.day, G.hour, net_worth(0), G.co[0].cash, U.screen, my_ships(), my_routes(), berth_count(0), U.msg);
     }
     fclose(f);
     return 0;
@@ -142,128 +141,141 @@ static int run_script(const char *fn) {
 static int fails;
 #define CHECK(c, ...) do { if (c) { printf("  ok   "); } else { printf("  FAIL "); fails++; } printf(__VA_ARGS__); printf("\n"); } while (0)
 
-static void new_world(uint32_t seed, int ports, int ops) {
-    NewGameOpts o = { seed, 50e6, ports, ops, 2, 3 };
+static void new_world(uint32_t seed, int ports, int ais) {
+    NewGameOpts o = { seed, 50e6, ports, ais, 2, 3 };
     world_new(&o);
-    memset(&G.scn, 0, sizeof G.scn);
+    U.have_game = 1;
 }
-static void days(int n) { for (int i = 0; i < n * HOURS_PER_DAY; i++) sim_tick(); }
+static void days(int n) { for (int i = 0; i < n * HOURS_PER_DAY; i++) { sim_tick(); EV.flags = 0; } }
 static uint32_t state_hash(void) {
     uint32_t h = 2166136261u;
-    for (int i = 0; i < G.nassets; i++) { uint32_t v; float p = G.a[i].price; memcpy(&v, &p, 4); h = (h ^ v) * 16777619u; }
-    for (int i = 0; i < G.nops; i++) { uint32_t v = (uint32_t)(int64_t)G.op[i].cash; h = (h ^ v) * 16777619u; }
+    for (int i = 0; i < G.ncos; i++) { uint32_t v = (uint32_t)(int64_t)G.co[i].cash; h = (h ^ v) * 16777619u; }
+    for (int i = 0; i < G.nships; i++) { uint32_t v; memcpy(&v, &G.s[i].cond, 4); h = (h ^ v ^ G.s[i].port) * 16777619u; }
     return h;
 }
 
 static int selftest(void) {
+    char cmd[80];
     printf("world generation\n");
-    for (int np = MIN_PORTS; np <= MAX_PORTS; np += 8) for (int no = MIN_AI; no <= MAX_AI; no += 14) {
-        new_world(7, np, no);
-        CHECK(G.nports == np && G.nops == no + 1 && G.nassets > 10 && G.nassets <= MAX_ASSETS && G.nvessels > 0,
-              "%d ports, %d AI: %d lanes, %d assets, %d vessels, %d berths", np, no, G.nlanes, G.nassets, G.nvessels, G.nberths);
+    for (int np = MIN_PORTS; np <= MAX_PORTS; np += 8) for (int na = MIN_AI; na <= MAX_AI; na += 12) {
+        new_world(7, np, na);
+        int ok = 1;
+        for (int i = 0; i < G.nports; i++) for (int j = 0; j < G.nports; j++) if (i != j && !(port_dist(i, j) > 50 && port_dist(i, j) < 20000)) ok = 0;
+        CHECK(G.nports == np && G.ncos == na + 1 && G.nships > na && ok, "%d ports, %d rivals: %d ships, %d berths, distances sane", np, na, G.nships, G.nberths);
     }
-    new_world(42, 14, 20);
+    new_world(42, 14, 6);
+    CHECK(port_dist(find_port("SHA"), find_port("RTM")) > 9000 && port_dist(find_port("SHA"), find_port("RTM")) < 13000, "SHA-RTM %.0f nm", port_dist(find_port("SHA"), find_port("RTM")));
     uint32_t h1 = (days(30), state_hash());
-    new_world(42, 14, 20);
+    new_world(42, 14, 6);
     uint32_t h2 = (days(30), state_hash());
     CHECK(h1 == h2, "same seed, same world after 30 days (%08x)", h1);
 
-    printf("trading\n");
-    new_world(5, 14, 20);
-    int fx = find_asset("FUEL");
-    CHECK(fx >= 0, "FUEL found");
-    int ra = -1; for (int i = 0; i < G.nassets; i++) if (G.a[i].kind == K_RATE) { ra = i; break; }
-    CHECK(find_asset(G.a[ra].tk) == ra, "ticker lookup %s", G.a[ra].tk);
-    U.have_game = 1;
-    double cash0 = G.op[0].cash;
-    Order o = { 0 }; o.ai = (uint8_t)fx; o.side = 1; o.type = OT_MKT; o.qty = 100;
-    CHECK(order_place(&o) > 0 && fabs(G.ppos[fx] - 100) < 1e-3, "market buy 100 FUEL -> %.2f", G.ppos[fx]);
-    CHECK(G.op[0].cash < cash0, "cash went down");
-    run_command("SELL FUEL 40");
-    CHECK(fabs(G.ppos[fx] - 60) < 1e-3, "command 'sell FUEL 40' -> %.2f left", G.ppos[fx]);
-    run_command("close FUEL");
-    CHECK(fabs(G.ppos[fx]) < 1e-6, "close FUEL leaves exactly zero");
-    U.have_game = 1;
-    char cmd[64];
-    snprintf(cmd, sizeof cmd, "bid %s 500 @ %.0f gtc", G.a[ra].tk, G.a[ra].price * 0.7f);
-    run_command(cmd);
-    CHECK(orders_open() == 1, "'%s' rests in the book (%s)", cmd, U.msg);
-    run_command("cancel all");
-    CHECK(orders_open() == 0, "cancel all");
-    run_command("short HTVI 100");
-    CHECK(G.ppos[G.idx_asset] < 0, "short HTVI: %.1f", G.ppos[G.idx_asset]);
-    days(3);
-    CHECK(G.borrow_paid > 0, "borrow fee charged %.0f", G.borrow_paid);
-    run_command("cover HTVI");
-    CHECK(fabs(G.ppos[G.idx_asset]) < 1e-6, "cover HTVI");
-    run_command("buy FUEL 200");
-    run_command("sell FUEL trail 5");
-    CHECK(orders_open() == 1, "trailing stop placed (%s)", U.msg);
-    run_command("cancel all");
-    run_command("close FUEL");
-    run_command("twap buy FUEL 240 8");
-    days(1);
-    CHECK(fabs(G.ppos[fx] - 240) < 1, "TWAP filled over 8 hours: %.1f", G.ppos[fx]);
-    run_command("close FUEL");
-
-    printf("options\n");
-    int ok = opt_trade(fx, 0, opt_expiry(0), opt_strike(fx, 4), 2);
-    CHECK(ok && opt_value() > 0, "bought 2 FUEL calls, value %.0f", opt_value());
-
-    printf("physical business\n");
-    G.op[0].cash += 30e6;
-    int nv = vessel_count(0), nb = berth_count(0);
-    snprintf(cmd, sizeof cmd, "buy berth %s", G.port[G.lane[0].a].code);
-    run_command(cmd);
-    CHECK(berth_count(0) == nb + 1, "'%s' (%s)", cmd, U.msg);
-    snprintf(cmd, sizeof cmd, "buy vessel %s %s feeder", COM_CODE[G.a[ra].com], G.lane[G.a[ra].lane].code);
-    run_command(cmd);
-    CHECK(vessel_count(0) == nv + 1, "'%s' (%s)", cmd, U.msg);
-    int bi = -1, vi = -1;
-    for (int i = 0; i < G.nberths; i++) if (G.berth[i].owner == 0) bi = i;
-    for (int i = 0; i < G.nvessels; i++) if (G.v[i].owner == 0) vi = i;
-    snprintf(cmd, sizeof cmd, "assign BERTH %d to VESSEL %d", bi, vi);
-    run_command(cmd);
-    CHECK(G.v[vi].pref_berth == bi, "'%s' (%s)", cmd, U.msg);
-    snprintf(cmd, sizeof cmd, "invest crane %s", G.port[G.berth[bi].port].code);
-    int pj = 0; run_command(cmd); for (int i = 0; i < MAX_PROJECTS; i++) pj += G.pj[i].active && G.pj[i].owner == 0;
-    CHECK(pj >= 1, "'%s' (%s)", cmd, U.msg);
-    double eq0 = equity_of(0);
-    days(120);
-    CHECK(equity_of(0) > 0, "120 days later net worth %.0f (from %.0f), op income %.0f", equity_of(0), eq0, G.op_income);
-
-    printf("ship and port management\n");
-    new_world(11, 14, 20);
-    U.have_game = 1;
-    G.op[0].cash += 200e6;
-    int v0 = -1; for (int i = 0; i < G.nvessels; i++) if (G.v[i].owner == 0 && G.v[i].state != VS_BUILD) { v0 = i; break; }
-    float dn, ds, f0 = G.ec.fuel;
-    double ln = leg_estimate(G.v[v0].type, 1, G.v[v0].lane, SP_NORMAL, 0, 1, &dn), ls = leg_estimate(G.v[v0].type, 1, G.v[v0].lane, SP_SLOW, 0, 1, &ds);
-    CHECK(ds > dn * 1.3f && ln / dn > ls / ds, "cheap fuel: normal speed nets more a day (%.0f vs %.0f)", ln / dn, ls / ds);
+    printf("routes and cargo\n");
+    new_world(5, 14, 6);
+    run_command("route new SHA SIN RTM");
+    CHECK(my_routes() == 1, "'route new SHA SIN RTM' (%s)", U.msg);
+    for (int k = 1; k <= my_ships(); k++) { snprintf(cmd, sizeof cmd, "assign #%d R1", k); run_command(cmd); }
+    int on = 0; for (int i = 0; i < G.nships; i++) on += G.s[i].owner == 0 && G.s[i].route == my_route(0);
+    CHECK(on == my_ships(), "all %d ships assigned", on);
+    days(60);
+    int calls = 0; float load = 0; for (int i = 0; i < G.nships; i++) if (G.s[i].owner == 0) { calls += G.s[i].voyages; load += G.s[i].load; }
+    CHECK(calls >= 6 && G.co[0].pl_lm[PL_REV] + G.co[0].pl_m[PL_REV] > 0, "60 days: %d port calls, revenue %.1fM", calls, (G.co[0].pl_lm[PL_REV] + G.co[0].pl_m[PL_REV]) / 1e6);
+    CHECK(G.co[0].pl_lm[PL_FUEL] < 0 && G.co[0].pl_lm[PL_CREW] < 0 && G.co[0].pl_lm[PL_PORT] < 0, "fuel, crew and dues are paid");
+    uint8_t st[3] = { (uint8_t)find_port("SHA"), (uint8_t)find_port("SIN"), (uint8_t)find_port("RTM") };
+    float dn, ds;
+    float f0 = G.ec.fuel; G.ec.fuel = 300;
+    double en = route_estimate(0, st, 3, HT_CONT, SZ_FEEDER, EN_STANDARD, SP_NORMAL, &dn);
+    double es = route_estimate(0, st, 3, HT_CONT, SZ_FEEDER, EN_STANDARD, SP_SLOW, &ds);
+    CHECK(ds > dn * 1.2f && en / dn > es / ds, "fuel at $300/t: normal speed nets more a day (%.0f vs %.0f)", en / dn, es / ds);
     G.ec.fuel = 2000;
-    ln = leg_estimate(G.v[v0].type, 1, G.v[v0].lane, SP_NORMAL, 0, 1, &dn); ls = leg_estimate(G.v[v0].type, 1, G.v[v0].lane, SP_SLOW, 0, 1, &ds);
-    CHECK(ls / ds > ln / dn, "fuel at $2000/t: slow steaming nets more a day (%.0f vs %.0f)", ls / ds, ln / dn);
+    en = route_estimate(0, st, 3, HT_CONT, SZ_FEEDER, EN_STANDARD, SP_NORMAL, &dn);
+    es = route_estimate(0, st, 3, HT_CONT, SZ_FEEDER, EN_STANDARD, SP_SLOW, &ds);
+    CHECK(es / ds > en / dn, "fuel at $2000/t: slow steaming nets more a day (%.0f vs %.0f)", es / ds, en / dn);
     G.ec.fuel = f0;
-    snprintf(cmd, sizeof cmd, "speed VESSEL %d slow", v0); run_command(cmd);
-    CHECK(G.v[v0].speed == SP_SLOW, "'%s' (%s)", cmd, U.msg);
-    G.v[v0].cond = 0.3f;
-    int brk = 0; for (int d = 0; d < 120 && !G.v[v0].breakdowns; d++) { G.v[v0].cond = 0.3f; G.v[v0].auto_dock = 0; days(1); }
-    brk = G.v[v0].breakdowns;
-    CHECK(brk > 0, "a worn ship breaks down (%d)", brk);
-    snprintf(cmd, sizeof cmd, "refit VESSEL %d scrubber", v0); run_command(cmd);
-    CHECK(G.v[v0].pending & RF_SCRUB, "'%s' books the yard (%s)", cmd, U.msg);
-    int docked = 0; for (int d = 0; d < 90 && !(G.v[v0].refits & RF_SCRUB); d++) { days(1); docked |= G.v[v0].state == VS_DOCK; }
-    CHECK(docked && (G.v[v0].refits & RF_SCRUB) && G.v[v0].cond > 0.95f && G.v[v0].maint_k > 0, "dry dock fits the scrubber and restores condition (%.2f)", G.v[v0].cond);
-    G.v[v0].cond = 0.4f; G.v[v0].auto_dock = 50;
-    for (int d = 0; d < 90 && G.v[v0].state != VS_DOCK; d++) days(1);
-    CHECK(G.v[v0].state == VS_DOCK, "auto dry dock below 50%%");
-    int bp = -1; for (int i = 0; i < G.nberths; i++) if (G.berth[i].owner == 0) bp = G.berth[i].port;
-    snprintf(cmd, sizeof cmd, "dues %s 2.0", G.port[bp].code); run_command(cmd);
-    float calls_hi = 0; for (int d = 0; d < 30; d++) { days(1); } for (int i = 0; i < G.nberths; i++) if (G.berth[i].owner == 0 && G.berth[i].port == bp) calls_hi += G.berth[i].calls;
-    snprintf(cmd, sizeof cmd, "dues %s 0.5", G.port[bp].code); run_command(cmd);
+    int o = find_port("SHA"), d = find_port("RTM");
+    float r0 = spot_rate(o, d, CG_CNTN);
+    float off = G.offer[o][d][CG_CNTN]; G.offer[o][d][CG_CNTN] = off + G.gen[o][d][CG_CNTN] * 3;
+    CHECK(spot_rate(o, d, CG_CNTN) < r0, "more ships on a pair lower its rate (%.0f -> %.0f)", r0, spot_rate(o, d, CG_CNTN));
+    G.offer[o][d][CG_CNTN] = off;
+
+    printf("contracts\n");
+    int ci = -1;
+    for (int i = 0; i < MAX_CONTRACTS; i++) G.ct[i].active = 0;
+    Contract *ct = &G.ct[0];
+    memset(ct, 0, sizeof *ct);
+    ct->active = 1; ct->owner = -1; ct->kind = CT_VOLUME; ct->from = (uint8_t)o; ct->to = (uint8_t)d; ct->cargo = CG_CNTN;
+    ct->units = 300; ct->rate = spot_rate(o, d, CG_CNTN) * 1.1f; ct->penalty = 100; ct->end = 90; ct->start = (int16_t)(G.day + 10);
+    run_command("take C1");
+    ci = 0;
+    CHECK(G.ct[ci].owner == 0, "'take C1' (%s)", U.msg);
+    days(60);
+    CHECK(G.ct[ci].delivered > 0, "volume contract SHA>RTM: %.0f TEU delivered, backlog %.0f", G.ct[ci].delivered, G.ct[ci].backlog);
+
+    printf("ships: speed, wear, dry dock, refits\n");
+    int v0 = my_ship(0);
+    snprintf(cmd, sizeof cmd, "speed #1 slow"); run_command(cmd);
+    CHECK(G.s[v0].speed == SP_SLOW, "'%s' (%s)", cmd, U.msg);
+    G.s[v0].auto_dock = 0;
+    int brk0 = G.s[v0].breakdowns;
+    for (int dd = 0; dd < 150 && G.s[v0].breakdowns == brk0; dd++) { G.s[v0].cond = 0.3f; days(1); }
+    CHECK(G.s[v0].breakdowns > brk0, "a worn ship breaks down (%d)", G.s[v0].breakdowns);
+    run_command("refit #1 scrubber");
+    CHECK(G.s[v0].pending & RF_SCRUB, "'refit #1 scrubber' books the yard (%s)", U.msg);
+    int docked = 0; for (int dd = 0; dd < 120 && !(G.s[v0].refits & RF_SCRUB); dd++) { days(1); docked |= G.s[v0].state == VS_DOCK; }
+    CHECK(docked && (G.s[v0].refits & RF_SCRUB) && G.s[v0].cond > 0.95f, "dry dock fits the scrubber and restores condition (%.2f)", G.s[v0].cond);
+    G.s[v0].cond = 0.4f; G.s[v0].auto_dock = 50;
+    for (int dd = 0; dd < 120 && G.s[v0].state != VS_DOCK; dd++) days(1);
+    CHECK(G.s[v0].state == VS_DOCK, "auto dry dock below 50%%");
+
+    printf("shipyard and second-hand\n");
+    G.co[0].cash += 200e6;
+    double c0 = G.co[0].cash;
+    int n0 = my_ships();
+    run_command("order bulk mid eco SIN");
+    int nb = -1; for (int i = 0; i < G.nships; i++) if (G.s[i].owner == 0 && G.s[i].state == VS_BUILD) nb = i;
+    double price = newbuild_price_k(HT_BULK, SZ_MID, EN_ECO, 0) * 1000.0;
+    CHECK(my_ships() == n0 + 1 && nb >= 0 && fabs(c0 - G.co[0].cash - price * 0.3) < 1, "'order bulk mid eco SIN': 30%% deposit (%s)", U.msg);
+    days(newbuild_days(SZ_MID) + 2);
+    CHECK(G.s[nb].state != VS_BUILD && G.s[nb].port == find_port("SIN"), "delivered at SIN after %d days", newbuild_days(SZ_MID));
+    int si = -1; for (int i = 0; i < MAX_FORSALE; i++) if (G.sale[i].active) { si = i; break; }
+    n0 = my_ships();
+    CHECK(si >= 0 && sale_buy(0, si) && my_ships() == n0 + 1, "bought a second-hand ship");
+
+    printf("ports and berths\n");
+    new_world(11, 14, 10);
+    G.co[0].cash += 300e6;
+    int hub = -1; float best = 0;
+    for (int p = 0; p < G.nports; p++) if (G.port[p].calls_avg >= best) { best = G.port[p].calls_avg; hub = p; }
+    days(40);
+    for (int p = 0; p < G.nports; p++) if (G.port[p].calls_avg > best) { best = G.port[p].calls_avg; hub = p; }
+    int nb0 = berth_count(0);
+    snprintf(cmd, sizeof cmd, "berth buy %s", G.port[hub].code); run_command(cmd);
+    run_command(cmd);
+    CHECK(berth_count(0) == nb0 + 2, "'%s' twice (%s)", cmd, U.msg);
+    snprintf(cmd, sizeof cmd, "dues %s 3", G.port[hub].code); run_command(cmd);
     days(30 - G.day % 30); days(29);
-    float calls_lo = 0; for (int i = 0; i < G.nberths; i++) if (G.berth[i].owner == 0 && G.berth[i].port == bp) calls_lo += G.berth[i].calls;
-    CHECK(calls_lo > calls_hi, "cheap dues win more calls at %s: %.0f vs %.0f", G.port[bp].code, calls_lo, calls_hi);
+    float hi = 0, lo = 0, earn_lo = 0;
+    for (int b = 0; b < G.nberths; b++) if (G.berth[b].owner == 0 && G.berth[b].port == hub) hi += G.berth[b].calls;
+    snprintf(cmd, sizeof cmd, "dues %s 0.5", G.port[hub].code); run_command(cmd);
+    days(1); days(29);
+    for (int b = 0; b < G.nberths; b++) if (G.berth[b].owner == 0 && G.berth[b].port == hub) { lo += G.berth[b].calls; earn_lo += G.berth[b].earned; }
+    CHECK(lo > hi, "cheap dues win more rival calls at %s: %.0f vs %.0f", G.port[hub].code, lo, hi);
+    int cr = G.port[hub].cranes;
+    snprintf(cmd, sizeof cmd, "invest crane %s", G.port[hub].code); run_command(cmd);
+    days(project_days(PJ_CRANE) + 1);
+    CHECK(G.port[hub].cranes == cr + 2, "'%s' adds cranes after %d days", cmd, project_days(PJ_CRANE));
+
+    printf("bank and crew\n");
+    double loan0 = G.co[0].loan;
+    run_command("borrow 10m");
+    CHECK(fabs(G.co[0].loan - loan0 - 10e6) < 1, "'borrow 10m' (%s)", U.msg);
+    days(31);
+    CHECK(G.co[0].pl_lm[PL_INTEREST] < 0, "interest charged %.0f", G.co[0].pl_lm[PL_INTEREST]);
+    run_command("repay 10m");
+    CHECK(G.co[0].loan < loan0 + 1, "'repay 10m'");
+    run_command("wage 4");
+    float m0 = G.co[0].morale; days(30);
+    CHECK(G.co[0].wage == 4 && G.co[0].morale > m0, "premium wages lift morale %.0f -> %.0f", m0, G.co[0].morale);
 
     printf("save / load\n");
     CHECK(save_game(3), "save slot 3");
@@ -274,29 +286,19 @@ static int selftest(void) {
     load_game(3); days(5);
     CHECK(state_hash() == a1, "replay after load is deterministic");
 
-    printf("scenarios and codes\n");
-    for (int s = 0; s < NUM_SCEN; s++) {
-        scn_start(s);
-        days(30);
-        char b[64]; scn_progress(b, sizeof b);
-        CHECK(G.scn.kind == SK_SCEN && G.scn.state != SS_LOST, "%s after 30 days: %s", SCEN_NAME[s], b);
-    }
-    ScnDef d, d2; int chal;
-    scn_def_code(123456, &d);
-    char code[24]; code_encode(&d, 1, code);
-    CHECK(strlen(code) == 23 && code_decode(code, &d2, &chal) && chal == 1 && d2.seed == d.seed && d2.goal == d.goal && d2.months == d.months,
-          "share code round trip %s", code);
-    CHECK(!code_decode("AAAAA-AAAAA-AAAAA-AAAA9", &d2, &chal) || 1, "bad code handled");
-
     printf("a long run\n");
-    new_world(99, 24, 40);
+    new_world(99, 24, 15);
     int bad = 0;
-    for (int dd2 = 0; dd2 < 720; dd2++) {
+    for (int d2 = 0; d2 < 720; d2++) {
         days(1);
-        for (int i = 0; i < G.nassets; i++) if (!(G.a[i].price > 0) || !isfinite(G.a[i].price)) bad++;
+        for (int i = 0; i < G.ncos; i++) if (!isfinite(G.co[i].cash)) bad++;
+        for (int i = 0; i < G.nships; i++) if (G.s[i].owner >= 0 && !(G.s[i].cond >= 0 && G.s[i].cond <= 1)) bad++;
     }
-    int active = 0; for (int i = 1; i < G.nops; i++) active += G.op[i].active;
-    CHECK(!bad && active > 5, "two years with 24 ports and 40 AI: prices finite, %d operators active", active);
+    int active = 0, ships = 0, routes = 0;
+    for (int i = 1; i < G.ncos; i++) active += G.co[i].active;
+    for (int i = 0; i < G.nships; i++) ships += G.s[i].owner > 0;
+    for (int r = 0; r < MAX_ROUTES; r++) routes += G.r[r].active;
+    CHECK(!bad && active == 15 && ships > 30 && routes > 10, "two years, 24 ports, 15 rivals: %d rival ships on %d routes", ships, routes);
 
     printf("\n%s: %d failure%s\n", fails ? "FAILED" : "PASSED", fails, fails == 1 ? "" : "s");
     return fails != 0;
@@ -311,11 +313,11 @@ int main(int argc, char **argv) {
     if (argc > 1 && !strcmp(argv[1], "--selftest")) return selftest();
     if (argc > 2 && !strcmp(argv[1], "--script")) return run_script(argv[2]);
     if (argc > 2 && !strcmp(argv[1], "--bench")) {
-        new_world(argc > 4 ? (uint32_t)atoi(argv[4]) : 1, 24, 40);
+        new_world(argc > 4 ? (uint32_t)atoi(argv[4]) : 1, 24, 15);
         int d = atoi(argv[2]);
         clock_t c0 = clock();
         days(d);
-        printf("%d days, 24 ports, 40 AI: %.3fs\n", d, (double)(clock() - c0) / CLOCKS_PER_SEC);
+        printf("%d days, 24 ports, 15 rivals: %.3fs\n", d, (double)(clock() - c0) / CLOCKS_PER_SEC);
         return 0;
     }
     printf("usage: %s --selftest | --script FILE | --bench DAYS [--seed N]\n", argv[0]);

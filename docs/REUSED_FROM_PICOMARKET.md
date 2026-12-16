@@ -26,7 +26,7 @@ branch.
 | `src/platform.h` | "PicoMarket" → "PicoHarbor" in comments |
 | `src/rng.c` | one comment line (same xorshift generator, seeded from `G.rng`) |
 | `platform/picocalc/heap_check.ld` | the error message names PicoHarbor |
-| `platform/picocalc/main.c` | LCD (ST7365P on SPI1), I2C keyboard, PWM sound, battery, dynamic CPU clock with core-voltage and flash-divider handling, SD mount, crash report and hardware check are PicoMarket's. Changed: the folder is `PicoHarbor` (and `PicoHarbor/Challenges`), the diagnostic build is `PICOHARBOR_DIAG`, the hardware check builds a PicoHarbor test world, build tag. |
+| `platform/picocalc/main.c` | LCD (ST7365P on SPI1), I2C keyboard, PWM sound, battery, dynamic CPU clock with core-voltage and flash-divider handling, SD mount, crash report and hardware check are PicoMarket's. Changed: the folder is `PicoHarbor`, the diagnostic build is `PICOHARBOR_DIAG`, the hardware check builds a PicoHarbor test world, build tag. |
 | `CMakeLists.txt` | target names `picoharbor` and `picoharbor_diag`; otherwise identical (same libraries, printf, stack size, heap check) |
 | `platform/desktop/Makefile` | binary name |
 
@@ -34,19 +34,22 @@ branch.
 
 | File | From PicoMarket | New in PicoHarbor |
 |---|---|---|
-| `src/settings.c`, `settings.h` | themes, accent colours, colour-blind pair, currencies, up/down colour schemes, key=value file format, the settings table style, CPU speed options | port/world settings (ports, operators, harbor, fleet, starting cash ladder), auto-pause on fills, reinvest, feature switches (options, shorting, news, league) |
-| `src/ui.c` | screen layout (header, tabs, footer, message line), header fields, battery and CPU indicators, speed ladder, chart drawing (candles, line, volume, hollow candles), global keys, CPU governor, frame loop | port-specific header/tabs, heatmap/analytics keys, F6 goal |
+| `src/settings.c`, `settings.h` | themes, accent colours, colour-blind pair, currencies, up/down colour schemes, key=value file format, the settings table style, CPU speed options | world settings (ports, rival lines, starting berths and ships, starting cash ladder), pause when a ship goes idle, option switches (rate news, rivals league) |
+| `src/ui.c` | screen layout (header, tabs, footer, message line), header fields, battery and CPU indicators, speed ladder, line charts, keycap hints, global keys, CPU governor, sound cues, frame loop | the ten management tabs, bankruptcy flag, ship and route numbering |
 | `src/ui.h` | UI state and screen numbering style | new screens |
-| `src/ui_screens.c`, `ui_more.c`, `ui_extra.c`, `ui_trade.c`, `ui_scen.c` | screen conventions (1–0 screens, B/S tickets, T/O/R filter-sort-reverse, X twice to close, `:` command line, saves with confirm, settings list, scenario picker/editor/goal flow) | all screen content is new: lanes, ports, ships, berths, projects, economy, calendar, operators, options chain, heatmap modes, analytics/what-if, shipping commands |
-| `src/scenario.c`, `src/custom.c` | the scenario/challenge design: five fixed scenarios, six-digit challenge codes, records.txt, unranked admin, custom `.scn`/`.chal` key=value files, base32 23-character share codes | the scenarios, goals, rules and conditions are PicoHarbor's |
+| `src/ui_more.c` | saves screen with confirm, help pages, main menu with logo, new game form, settings list | the help text and menu entries |
+| `src/ui_cmd.c` | the `:` command line (history, tokenizer, number parsing) | the shipping commands and the pick list popup |
 | `src/save.c` | slot layout (autosave + 8), the Saves-screen header | a binary chunked format (PicoMarket's saves are text) |
-| `platform/desktop/main.c` | the harness shims (virtual clock, key queue, folder as SD card, PPM screenshots, script runner) | the self-test and script commands are new |
+| `src/news.c` | the news and log rings | — |
+| `platform/desktop/main.c` | the harness shims (virtual clock, key queue, folder as SD card, PPM screenshots, script runner) | the self-test and script commands |
 | `tools/shots.txt` | script format | the tour |
 
 ## New
 
-`src/game.h`, `internal.h`, `ui_manage.c`, `world.c`, `econ.c`, `fleet.c`, `book.c`,
-`sim.c`, `ai.c`, `deriv.c`, `news.c` — the whole shipping simulation:
-world generation, economy and calendar, voyages and ports, the order book
-and market maker, pricing, AI operators, options and futures, and news.
-`examples/Challenges/*`, `tools/shots.sh`, the docs.
+`src/game.h`, `internal.h`, `world.c`, `econ.c`, `cargo.c`, `ship.c`,
+`company.c`, `sim.c`, `ui_company.c`, `ui_routes.c`, `ui_fleet.c`,
+`ui_ports.c` — the whole shipping simulation: world and sea distances,
+economy and calendar, cargo between port pairs and freight rates,
+contracts, ships, voyages and port calls, dry docks and refits, berths and
+port projects, companies, the bank, crew, the AI rival lines, and every
+management screen. `tools/shots.sh` and the docs.

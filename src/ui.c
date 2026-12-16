@@ -1,4 +1,5 @@
-/* UI core: frame loop, real-time clock, header, footer, shared drawing.
+/* UI core: frame loop, real-time clock, header, footer, shared drawing,
+ * the player's ship and route numbering.
  * Adapted from PicoMarket (src/ui.c): the same speed ladder, header bar,
  * keycap hint line, CPU governor and sound cues. */
 #include <string.h>
@@ -61,145 +62,54 @@ void section(int row, const char *title) {
     gfx_text(0, row, title, C_HI, C_PANEL);
 }
 
-void ui_goto_asset(int ai) {
-    if (ai < 0 || ai >= G.nassets) return;
-    U.cur = ai; U.amode = AM_INSTR;
-    U.screen = SCR_ASSET;
-    U.dirty = 1;
+void scroll_to(int sel, int *scroll, int rows) {
+    if (sel < *scroll) *scroll = sel;
+    if (sel >= *scroll + rows) *scroll = sel - rows + 1;
+    if (*scroll < 0) *scroll = 0;
 }
 
-/* ---------- the market list: filtered and sorted ---------- */
-static float sort_key(int i) {
-    const Asset *a = &G.a[i];
-    switch (U.sort) {
-        case SORT_CHG: return a->price / a->prev_close - 1;
-        case SORT_MOM: return asset_ret(i, 20);
-        case SORT_VOL: return a->vol_today * a->price;
-        case SORT_PRICE: return a->price;
-        case SORT_CONG: {
-            extern float asset_congestion(int);
-            return a->kind == K_RATE ? a->util + asset_congestion(i) * 0.01f : asset_congestion(i);
-        }
-    }
-    return -(float)i;
-}
-static float sort_val(int i) { float v = sort_key(i); return U.sort_rev ? -v : v; }
-
-int asset_color(const Asset *a) {
-    if (a->halted) return C_ORANGE;
-    switch (a->kind) {
-        case K_RATE: return is_hype(a->com) ? C_MAG : C_FG;
-        case K_SLOT: return C_CYAN;
-        case K_FUEL: case K_FUT: return C_ORANGE;
-        case K_INDEX: return C_LIGHT;
-        default: return C_HI;
-    }
-}
-
-static int in_filter(int i) {
-    const Asset *a = &G.a[i];
-    if (a->delisted) return 0;
-    switch (U.filter) {
-        case F_RATES: return a->kind == K_RATE;
-        case F_SLOTS: return a->kind == K_SLOT;
-        case F_FUEL:  return a->kind == K_FUEL || a->kind == K_FUT;
-        case F_INDEX: return a->kind == K_INDEX || a->kind == K_VSL;
-    }
+int list_key(int k, int *sel, int n) {
+    if (n <= 0) return 0;
+    int s = *sel;
+    if (k == K_UP) s = (s + n - 1) % n;
+    else if (k == K_DOWN) s = (s + 1) % n;
+    else if (k == K_PGUP) s = s > 10 ? s - 10 : 0;
+    else if (k == K_PGDN) s = s + 10 < n ? s + 10 : n - 1;
+    else if (k == K_HOME) s = 0;
+    else if (k == K_END) s = n - 1;
+    else return 0;
+    *sel = s;
     return 1;
 }
 
-int visible_assets(int *out) {
-    int n = 0;
-    if (U.filter == F_WATCH) { for (int k = 0; k < G.nwatch; k++) out[n++] = G.watch[k]; }
-    else for (int i = 0; i < G.nassets; i++) if (in_filter(i)) out[n++] = i;
-    if (U.sort != SORT_LIST || U.sort_rev) {
-        for (int i = 1; i < n; i++) {
-            int v = out[i]; float kv = sort_val(v); int j = i - 1;
-            while (j >= 0 && sort_val(out[j]) < kv) { out[j + 1] = out[j]; j--; }
-            out[j + 1] = v;
-        }
-    }
+int cond_color(float c) { return c >= 0.75f ? C_UP : c >= 0.6f ? C_HI : c >= 0.5f ? C_ORANGE : C_DN; }
+
+/* ---------- the player's ships and routes ---------- */
+int my_ships(void) { int n = 0; for (int i = 0; i < G.nships; i++) if (G.s[i].owner == 0) n++; return n; }
+int my_ship(int k) { for (int i = 0; i < G.nships; i++) if (G.s[i].owner == 0 && k-- == 0) return i; return -1; }
+int my_ship_no(int si) {
+    if (si < 0 || si >= G.nships || G.s[si].owner != 0) return 0;
+    int n = 0; for (int i = 0; i <= si; i++) if (G.s[i].owner == 0) n++;
+    return n;
+}
+int my_routes(void) { int n = 0; for (int i = 0; i < MAX_ROUTES; i++) if (G.r[i].active && G.r[i].owner == 0) n++; return n; }
+int my_route(int k) { for (int i = 0; i < MAX_ROUTES; i++) if (G.r[i].active && G.r[i].owner == 0 && k-- == 0) return i; return -1; }
+int my_route_no(int ri) {
+    if (ri < 0 || ri >= MAX_ROUTES || !G.r[ri].active || G.r[ri].owner != 0) return 0;
+    int n = 0; for (int i = 0; i <= ri; i++) if (G.r[i].active && G.r[i].owner == 0) n++;
     return n;
 }
 
-void step_asset(int dir) {
-    for (int n = 1; n <= G.nassets; n++) {
-        int i = ((U.cur + dir * n) % G.nassets + G.nassets) % G.nassets;
-        if (!G.a[i].delisted) { U.cur = i; return; }
+/* where a ship is, in a few characters: "RTM", ">SIN 34h", "dock 6d" */
+void ship_where(const Ship *s, char *b, int len) {
+    const char *pc = G.port[s->port].code;
+    switch (s->state) {
+        case VS_SAIL: snprintf(b, len, ">%s %dh", pc, s->eta); break;
+        case VS_BUILD: snprintf(b, len, "yard %dd", s->eta / 24 + 1); break;
+        case VS_DOCK: snprintf(b, len, "dock %dd", s->eta / 24 + 1); break;
+        case VS_WAIT: snprintf(b, len, "%s q%dh", pc, s->wait_h); break;
+        default: snprintf(b, len, "%s", pc); break;
     }
-}
-
-/* ---------- charts ---------- */
-int bars_available(int ai) {
-    int n = G.hist_n;
-    const Asset *a = &G.a[ai];
-    if (a->listed_day >= 0) { int d = G.day - a->listed_day; if (d < n) n = d > 0 ? d : 0; }
-    return n;
-}
-
-void bar_at(int ai, int k, int n, float *o, float *h, float *l, float *c) {
-    const Asset *a = &G.a[ai];
-    if (k == n - 1) { *o = a->open; *h = a->hi; *l = a->lo; *c = a->price; return; }
-    int back = n - 1 - k;
-    int idx = (G.hist_pos - back + HIST * 4) % HIST;
-    *o = bar_open(ai, idx); *h = bar_hi(ai, idx); *l = bar_lo(ai, idx); *c = bar_close(ai, idx);
-}
-
-void draw_chart(int x, int y, int w, int h, int ai, int days, int candles, int vol) {
-    gfx_fill(x, y, w, h, C_PANEL);
-    if (CFG.boxed) gfx_box(x, y, w, h, C_DARK);
-    int n = days + 1;
-    if (n > bars_available(ai) + 1) n = bars_available(ai) + 1;
-    if (n < 2) { gfx_text_px(x + 4, y + 4, "History builds day by day", C_DIM, -1); return; }
-    int vh = vol ? h / 5 : 0;
-    int ph = h - vh;
-    float lo = 1e30f, hi = -1e30f, vmax = 1;
-    for (int k = 0; k < n; k++) {
-        float o, hh, ll, c; bar_at(ai, k, n, &o, &hh, &ll, &c);
-        if (ll < lo) lo = ll;
-        if (hh > hi) hi = hh;
-        if (vol) {
-            float v = k == n - 1 ? G.a[ai].vol_today : bar_vol(ai, (G.hist_pos - (n - 1 - k) + HIST * 4) % HIST);
-            if (v > vmax) vmax = v;
-        }
-    }
-    const Asset *a = &G.a[ai];
-    if (G.reveal) { if (a->fair < lo) lo = a->fair; if (a->fair > hi) hi = a->fair; }
-    if (hi <= lo) { hi = lo * 1.01f + 1e-6f; lo *= 0.99f; }
-    float pad = (hi - lo) * 0.06f; hi += pad; lo -= pad;
-    int ih = ph - 2;
-#define YOF(v) (y + 1 + (int)((hi - (v)) / (hi - lo) * (ih - 1)))
-    for (int g = 1; g < 4; g++) gfx_fill(x, y + ph * g / 4, w, 1, C_DARK);
-    if (G.reveal) { int fy = YOF(a->fair); for (int xx = x; xx < x + w; xx += 4) gfx_fill(xx, fy, 2, 1, C_MAG); }
-    int lastx = -1, lasty = 0;
-    for (int k = 0; k < n; k++) {
-        float o, hh, ll, c; bar_at(ai, k, n, &o, &hh, &ll, &c);
-        int x0 = x + 1 + (int)((long)k * (w - 3) / n);
-        int x1 = x + 1 + (int)((long)(k + 1) * (w - 3) / n) - 1;
-        int col = c >= o ? C_UP : C_DN;
-        if (candles && x1 - x0 >= 2) {
-            int mid = (x0 + x1) / 2;
-            gfx_line(mid, YOF(hh), mid, YOF(ll), col);
-            int yo = YOF(o), yc = YOF(c);
-            int top = yo < yc ? yo : yc, bot = yo < yc ? yc : yo;
-            if (c >= o && CFG.chart_pal >= 1) gfx_box(x0, top, x1 - x0 + 1, bot - top + 1, col);
-            else gfx_fill(x0, top, x1 - x0 + 1, bot - top + 1, col);
-        } else {
-            int cx = (x0 + x1) / 2, cy = YOF(c);
-            if (lastx >= 0) gfx_line(lastx, lasty, cx, cy, C_CYAN);
-            lastx = cx; lasty = cy;
-        }
-        if (vol) {
-            float v = k == n - 1 ? G.a[ai].vol_today : bar_vol(ai, (G.hist_pos - (n - 1 - k) + HIST * 4) % HIST);
-            int bh = (int)(v / vmax * (vh - 2));
-            if (bh > 0) gfx_fill(x0, y + h - 1 - bh, x1 - x0 + 1 > 1 ? x1 - x0 : 1, bh, C_DARK + (c >= o ? 0 : 0));
-        }
-    }
-    char b1[16], b2[16];
-    fmt_price(b1, hi - pad); fmt_price(b2, lo + pad);
-    gfx_text_px(x + 2, y + 1, b1, C_DIM, C_BG);
-    gfx_text_px(x + 2, y + ph - CH, b2, C_DIM, C_BG);
-#undef YOF
 }
 
 /* a line chart of one of the daily rings (net worth, fuel, ...) */
@@ -238,13 +148,13 @@ void draw_header(void) {
     gfx_fill(0, 0, SCR_W, ROWY(0) + CH, C_BAR);
     enum { NI = 6 };
     char txt[NI][28]; int col[NI]; int n = 0, used = 0;
-    double eq = equity_of(0);
+    double eq = net_worth(0), st = G.co[0].start > 0 ? G.co[0].start : 1;
     if (CFG.hdr_date) { fmt_date(txt[n], G.day, G.hour); col[n++] = C_FG; }
     if (CFG.hdr_speed) { if (U.running) strcpy(txt[n], SPEED_TXT[U.speed]); else strcpy(txt[n], "PAUSE"); col[n++] = U.running ? C_UP : C_ORANGE; }
-    if (CFG.hdr_cash) { char m[24]; fmt_money(m, G.op[0].cash); snprintf(txt[n], 28, "C:%s", m); col[n++] = C_LIGHT; }
+    if (CFG.hdr_cash) { char m[24]; fmt_money(m, G.co[0].cash); snprintf(txt[n], 28, "C:%s", m); col[n++] = C_LIGHT; }
     if (CFG.hdr_equity) { fmt_money(txt[n], eq); col[n++] = C_FG; }
-    if (CFG.hdr_daypl) { double d = eq - G.op[0].eq_prev; fmt_money(txt[n], d); col[n++] = pct_color((float)d); }
-    if (CFG.hdr_return) { fmt_pct(txt[n], (float)(eq / G.start_cash - 1)); col[n++] = pct_color((float)(eq / G.start_cash - 1)); }
+    if (CFG.hdr_daypl) { double d = 0; for (int k = 0; k < NUM_PL; k++) d += G.co[0].pl_m[k]; fmt_money(txt[n], d); col[n++] = pct_color((float)d); }
+    if (CFG.hdr_return) { fmt_pct(txt[n], (float)(eq / st - 1)); col[n++] = pct_color((float)(eq / st - 1)); }
     int bat = plat_battery();
     int right = bat >= 0 ? 47 : 51;
     for (int i = 0; i < n; i++) used += (int)strlen(txt[i]) + 1;
@@ -256,8 +166,8 @@ void draw_header(void) {
         gfx_text_px(2, y0, logo, C_BG, -1);
         c = lw + 1;
     }
-    /* status flags squeeze in before the items: margin call, goal */
-    if (G.margin_call && c + 3 <= right) { gfx_round(c * CW, y0 + 1, 2 * CW + 3, CH - 3, C_DN); gfx_text_px(c * CW + 2, y0, "MC", C_BG, -1); c += 3; }
+    /* status flag: counting down to bankruptcy */
+    if (G.co[0].neg_days && c + 3 <= right) { gfx_round(c * CW, y0 + 1, 2 * CW + 3, CH - 3, C_DN); gfx_text_px(c * CW + 2, y0, "BK", C_BG, -1); c += 3; }
     int gap = n > 1 ? (right - c - used + n) / n : 1;
     if (gap < 1) gap = 1;
     if (gap > 3) gap = 3;
@@ -281,14 +191,12 @@ void draw_header(void) {
         static const int8_t half[7] = { 1, 2, 3, 3, 3, 2, 1 };
         for (int dy = -3; dy <= 3; dy++) gfx_fill(cx - half[dy + 3], cy + dy, half[dy + 3] * 2 + 1, 1, dc);
     }
-    static const char *tabs[NUM_SCR] = { "Mkt", "Ast", "Pfo", "Route", "Fleet", "Ports", "News", "Ord", "Ops", "Eco" };
+    static const char *tabs[NUM_SCR] = { "Co", "Route", "Fleet", "Yard", "Deals", "Ports", "Map", "Rival", "Bank", "News" };
     gfx_rows(1, 1, C_PANEL);
     c = 0;
     for (int i = 0; i < NUM_SCR; i++) {
-        if (i == SCR_OPS && !CFG.f_leaders) continue;
-        int on = U.screen == i || (i == SCR_ASSET && (U.screen == SCR_CHART || U.screen == SCR_CHAIN))
-              || (i == SCR_MARKET && U.screen == SCR_HEAT) || (i == SCR_PORT && U.screen == SCR_ANALYTICS)
-              || (i == SCR_NEWS && U.screen == SCR_LOG);
+        if (i == SCR_RIVALS && !CFG.f_leaders) continue;
+        int on = U.screen == i;
         int len = (int)strlen(tabs[i]) + 1, x = c * CW, y = ROWY(1);
         char d[2] = { (char)('0' + (i + 1) % 10), 0 };
         if (on) {
@@ -357,25 +265,22 @@ static void draw_footer(void) {
     }
     if (U.cmd_on) { cmd_draw(); return; }
     static const char *hints[NUM_SCR] = {
-        "Ent:open B/S T:filter O:sort R:rev V:view Q:heat W",
-        "</> [ ] V:kind G:chart O:chain B/S A:alert W",
-        "Up/Dn Ent X:close P:view A:analytics",
-        "Ent:lane B:buy ship O:sort R:rev",
-        "</>:speed D:dock U:refit R:route L:lay A:auto",
-        "</>:dues B:buy berth I:invest Ent:port",
-        "Up/Dn F:filter Ent:open L:log/tape",
-        "Up/Dn X:cancel E:amend Z:cancel all",
-        "Up/Dn Ent:detail O:sort R:rev",
-        "V:sectors/fuel/curve/calendar/policy",
+        "W:wage B:bank 2:routes 3:fleet",
+        "N:new Ent:edit A:assign D:delete",
+        "</>:speed D:dock U:refit R:route L:lay S:sell",
+        "V:view Up/Dn </>:change Ent:order/buy",
+        "V:board/mine Ent:take Up/Dn",
+        "B:buy berth X:sell </>:dues I:invest Ent",
+        "</>:route L:labels",
+        "Up/Dn Ent:detail",
+        "B:borrow R:repay </>:wage",
+        "V:news/log/economy Up/Dn",
     };
     const char *h = U.screen < NUM_SCR ? hints[U.screen]
-                  : U.screen == SCR_LOG ? "Up/Dn T:log/tape Esc:news"
                   : U.screen == SCR_SAVES ? "Up/Dn Ent:load S:save D:delete N:new"
-                  : U.screen == SCR_HELP ? "</>:page S:settings Esc"
-                  : U.screen == SCR_CHART ? "</>:day R:range C:candle M:avg B/S Esc"
-                  : U.screen == SCR_CHAIN ? "Up/Dn </>:call/put E:expiry +-:lots B W"
-                  : U.screen == SCR_HEAT ? "Arrows Ent:open V:view Esc"
-                  : U.screen == SCR_ANALYTICS ? "F:fuel D:demand (what-if) Esc" : U.screen == SCR_GOAL ? "S:save as custom Esc" : "";
+                  : U.screen == SCR_HELP ? "</>:page S:settings Esc" : "";
+    if (U.screen == SCR_ROUTES && U.redit != -1) h = "A:add Del:drop </>:move H/Z:ship Ent:save Esc";
+    if (U.screen == SCR_FLEET && U.fdetail) h = "</>:speed D:dock U:refit R:route Esc";
     draw_keys(0, 25, h);
     draw_keys(46, 25, "Spc : +-");
 }
@@ -383,11 +288,14 @@ static void draw_footer(void) {
 /* ---------- start, frame ---------- */
 void start_world(void) {
     U.have_game = 1;
-    U.screen = SCR_MARKET;
-    U.cur = 0; U.msel = U.mscroll = 0; U.psel = 0;
+    U.screen = SCR_COMPANY;
+    U.rsel = U.fsel = U.psel = U.dsel = U.vsel = 0;
+    U.rscroll = U.fscroll = U.pscroll = U.dscroll = U.nscroll = 0;
+    U.redit = -1; U.fdetail = U.pdetail = U.vdetail = 0;
+    U.map_route = -1; U.confirm_sell = -1;
     U.running = 0;
     U.last_day_autosave = G.day;
-    U.t_on = U.cmd_on = 0;
+    U.cmd_on = 0;
     U.next_tick = plat_ms();
     gfx_invalidate();
 }
@@ -396,15 +304,14 @@ void ui_init(void) {
     memset(&U, 0, sizeof U);
     settings_load();
     settings_apply();
-    records_load();
     U.screen = SCR_MENU;
     U.speed = CFG.speed;
-    U.ch_range = 2; U.ch_ma = 1; U.op_qty = 1;
+    U.redit = -1; U.confirm_sell = -1; U.map_route = -1; U.map_labels = 1;
+    U.ysize = SZ_MID;
     U.confirm_slot = -1;
-    U.range = 1; U.candles = 1;
     U.ng_cash_i = CFG.start_cash;
     U.ng.cash = start_cash_value(CFG.start_cash);
-    U.ng.nports = CFG.ports; U.ng.nops = CFG.operators; U.ng.harbor = CFG.harbor; U.ng.fleet = CFG.fleet;
+    U.ng.nports = CFG.ports; U.ng.nais = CFG.operators; U.ng.harbor = CFG.harbor; U.ng.fleet = CFG.fleet;
     U.ng.seed = 1 + plat_ms() % 99999;
     U.dirty = 1;
     U.last_day_autosave = -1;
@@ -418,34 +325,26 @@ static void draw(void) {
     switch (U.screen) {
         case SCR_MENU: scr_menu(); gfx_flush(0); return;
         case SCR_NEWGAME: scr_newgame(); gfx_flush(0); return;
-        case SCR_SCEN: scr_scen(); gfx_flush(0); return;
-        case SCR_EDIT: scr_edit(); gfx_flush(0); return;
         case SCR_SETTINGS: scr_settings(); gfx_flush(0); return;
     }
     gfx_tabs_bottom = CFG.tabs_bottom;
     draw_header();
     switch (U.screen) {
-        case SCR_CHART: scr_chart(); break;
-        case SCR_CHAIN: scr_chain(); break;
-        case SCR_HEAT: scr_heat(); break;
-        case SCR_ANALYTICS: scr_analytics(); break;
-        case SCR_GOAL: scr_goal(); break;
+        case SCR_COMPANY: scr_company(); break;
         case SCR_ROUTES: scr_routes(); break;
         case SCR_FLEET: scr_fleet(); break;
+        case SCR_YARD: scr_yard(); break;
+        case SCR_DEALS: scr_deals(); break;
         case SCR_PORTS: scr_ports(); break;
-        case SCR_MARKET: scr_market(); break;
-        case SCR_ASSET: scr_asset(); break;
-        case SCR_PORT: scr_port(); break;
+        case SCR_MAP: scr_map(); break;
+        case SCR_RIVALS: scr_rivals(); break;
+        case SCR_BANK: scr_bank(); break;
         case SCR_NEWS: scr_news(); break;
-        case SCR_LOG: scr_log(); break;
-        case SCR_ORDERS: scr_orders(); break;
-        case SCR_OPS: scr_ops(); break;
-        case SCR_ECON: scr_econ(); break;
         case SCR_SAVES: scr_saves(); break;
         case SCR_HELP: scr_help(); break;
     }
     draw_footer();
-    if (U.t_on) ticket_draw();
+    if (pick_on()) pick_draw();
     gfx_flush(0);
 }
 
@@ -486,7 +385,7 @@ void game_sfx(int kind) {
     static uint32_t last, last_quiet;
     static int last_kind = -1;
     if (!CFG.sound) return;
-    static const int *const ON[] = { &CFG.s_trade, &CFG.s_trade, &CFG.s_trade, &CFG.s_trade, &CFG.s_trade,
+    static const int *const ON[] = { &CFG.s_trade, &CFG.s_trade, &CFG.s_trade,
         &CFG.s_fill, &CFG.s_alert, &CFG.s_news, &CFG.s_news, &CFG.s_bankrupt, &CFG.s_week, &CFG.s_month, &CFG.s_year };
     if (kind < 0 || kind > SFX_YEAR || !*ON[kind]) return;
     uint32_t now = plat_ms();
@@ -500,8 +399,6 @@ void game_sfx(int kind) {
     switch (kind) {
         case SFX_BUY:      plat_tone(880, 45, v);  plat_tone(1320, 70, v); break;
         case SFX_SELL:     plat_tone(1320, 45, v); plat_tone(880, 70, v); break;
-        case SFX_OPT_BUY:  plat_tone(660, 35, v);  plat_tone(990, 35, v); plat_tone(1480, 60, v); break;
-        case SFX_OPT_SELL: plat_tone(1480, 35, v); plat_tone(990, 35, v); plat_tone(660, 60, v); break;
         case SFX_ERROR:    plat_tone(220, 140, v); break;
         case SFX_FILL:     plat_tone(1760, 30, v); plat_tone(0, 30, v); plat_tone(1760, 30, v); break;
         case SFX_ALERT:    plat_tone(1200, 90, v); plat_tone(0, 40, v); plat_tone(1600, 90, v); plat_tone(0, 40, v); plat_tone(1200, 90, v); break;
@@ -515,13 +412,11 @@ void game_sfx(int kind) {
 }
 
 void features_changed(void) {
-    if (!CFG.f_leaders && U.screen == SCR_OPS) U.screen = SCR_MARKET;
-    if (!CFG.f_options && U.screen == SCR_CHAIN) U.screen = SCR_ASSET;
+    if (!CFG.f_leaders && U.screen == SCR_RIVALS) U.screen = SCR_COMPANY;
 }
 
 int in_game_screen(void) {
-    return U.have_game && (U.screen < NUM_SCR || U.screen == SCR_LOG || U.screen == SCR_SAVES || U.screen == SCR_HELP || U.screen == SCR_CHART || U.screen == SCR_CHAIN ||
-           U.screen == SCR_HEAT || U.screen == SCR_ANALYTICS || U.screen == SCR_GOAL);
+    return U.have_game && (U.screen < NUM_SCR || U.screen == SCR_SAVES || U.screen == SCR_HELP);
 }
 
 static int global_key(int k) {
@@ -539,16 +434,13 @@ static int global_key(int k) {
     }
     if (k == K_F1) { U.screen = SCR_HELP; return 1; }
     if (k == K_F9) { U.screen = SCR_SAVES; return 1; }
-    if (k == K_F4) { U.screen = SCR_LOG; return 1; }
-    if (k == K_F6) { U.screen = U.screen == SCR_GOAL ? SCR_MARKET : SCR_GOAL; return 1; }
-    if (k == K_F7) { U.screen = SCR_HEAT; return 1; }
-    if (k == K_F8) { U.screen = SCR_ANALYTICS; return 1; }
+    if (k == K_F4) { U.screen = SCR_NEWS; U.nview = 1; return 1; }
     if (k >= '0' && k <= '9') {
-        int sc = k == '0' ? SCR_ECON : k - '1';
-        if (sc == SCR_OPS && !CFG.f_leaders) { ui_msg(C_DIM, "The operators league is off in Settings"); return 1; }
+        int sc = k == '0' ? SCR_NEWS : k - '1';
+        if (sc == SCR_RIVALS && !CFG.f_leaders) { ui_msg(C_DIM, "The rivals league is off in Settings"); return 1; }
         U.screen = sc; return 1;
     }
-    if (k == K_ESC) { U.screen = SCR_MARKET; return 1; }
+    if (k == K_ESC) { U.screen = SCR_COMPANY; return 1; }
     if (k == 'm' || k == 'M') {
         U.running = 0;
         if (CFG.save_on_menu && plat_fs_ready()) ui_save(0);
@@ -576,44 +468,31 @@ void ui_frame(void) {
         U.dirty = 1;
         if (U.screen == SCR_MENU) { key_menu(k); continue; }
         if (U.screen == SCR_NEWGAME) { key_newgame(k); continue; }
-        if (U.screen == SCR_SCEN) { key_scen(k); continue; }
-        if (U.screen == SCR_EDIT) { key_edit(k); continue; }
         if (U.screen == SCR_SETTINGS) { key_settings(k); continue; }
-        if (U.t_on) { ticket_key(k); handle_events(); continue; }
+        if (pick_on()) { pick_key(k); handle_events(); continue; }
         if (U.cmd_on) { cmd_key(k); handle_events(); continue; }
         int used = 0;
         switch (U.screen) {
+            case SCR_COMPANY: used = key_company(k); break;
             case SCR_ROUTES: used = key_routes(k); break;
             case SCR_FLEET: used = key_fleet(k); break;
+            case SCR_YARD: used = key_yard(k); break;
+            case SCR_DEALS: used = key_deals(k); break;
             case SCR_PORTS: used = key_ports(k); break;
-            case SCR_MARKET: used = key_market(k); break;
-            case SCR_ASSET: used = key_asset(k); break;
-            case SCR_PORT: used = key_port(k); break;
+            case SCR_MAP: used = key_map(k); break;
+            case SCR_RIVALS: used = key_rivals(k); break;
+            case SCR_BANK: used = key_bank(k); break;
             case SCR_NEWS: used = key_news(k); break;
-            case SCR_LOG: used = key_log(k); break;
-            case SCR_ORDERS: used = key_orders(k); break;
-            case SCR_OPS: used = key_ops(k); break;
-            case SCR_ECON: used = key_econ(k); break;
             case SCR_SAVES: used = key_saves(k); break;
             case SCR_HELP: used = key_help(k); break;
-            case SCR_CHART: used = key_chart(k); break;
-            case SCR_CHAIN: used = key_chain(k); break;
-            case SCR_HEAT: used = key_heat(k); break;
-            case SCR_ANALYTICS: used = key_analytics(k); break;
-            case SCR_GOAL: used = key_goal(k); break;
         }
         if (!used) global_key(k);
         handle_events();
     }
-    {   /* colour-blind chart colours apply while the chart is on screen */
-        static int cb_on = 0;
-        int want = U.screen == SCR_CHART && CFG.chart_pal == 2;
-        if (want != cb_on) { cb_on = want; chart_colours(want); }
-    }
     cpu_govern();
     uint32_t now = plat_ms();
     int in_game = in_game_screen();
-    if (in_game && U.running && !U.t_on) {
+    if (in_game && U.running && !pick_on()) {
         uint32_t iv = speed_ms();
         if ((int32_t)(now - U.next_tick) >= 0) {
             /* MAX runs hours until ~40 ms are used; fast speeds catch up on hours they owe */
@@ -635,9 +514,7 @@ void ui_frame(void) {
             U.dirty = 1;
         }
     }
-    if (in_game && G.scn.kind && G.scn.state != SS_RUNNING && !G.scn.seen) {
-        G.scn.seen = 1; U.running = 0; U.screen = SCR_GOAL; U.t_on = U.cmd_on = 0; U.dirty = 1;
-    }
+    if (in_game && G.game_over && U.running) { U.running = 0; U.dirty = 1; }
     if (U.msg[0] && now > U.msg_until && U.running) { U.msg[0] = 0; U.dirty = 1; }
     if (U.dirty) { U.dirty = 0; draw(); }
     else if (!got) plat_idle();

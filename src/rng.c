@@ -21,3 +21,4 @@ uint32_t hash32(uint32_t x) {
     return x;
 }
 float clampf(float x, float lo, float hi) { return x < lo ? lo : (x > hi ? hi : x); }
+int clampi(int x, int lo, int hi) { return x < lo ? lo : (x > hi ? hi : x); }

@@ -1,6 +1,6 @@
 /* Player settings, kept in PicoHarbor/settings.config on the SD card.
  * Adapted from PicoMarket's settings.h: same themes, fonts, CPU, sound and
- * accessibility options; the trading features are PicoHarbor's. */
+ * accessibility options; the game options are PicoHarbor's. */
 #pragma once
 
 enum { TH_DARK, TH_AMBER, TH_GREEN, TH_LIGHT, TH_CONTRAST, TH_OCEAN, TH_SYNTH, TH_PAPER,
@@ -30,13 +30,12 @@ typedef struct {
     int s_trade, s_alert, s_news, s_fill, s_bankrupt, s_week, s_month, s_year;
     int speed;           /* starting clock speed */
     int autopause;       /* pause on margin calls, alerts, big events, goals */
-    int autopause_fill;  /* also pause when a resting order fills */
+    int autopause_fill;  /* also pause when one of your ships goes idle */
     int key_repeat;      /* 0 off, 1 slow, 2 normal, 3 fast */
     int cpu_speed;       /* index into CPU_MHZ */
     int cpu_dynamic;     /* run at 150 MHz, boost when busy */
     /* features */
-    int f_options, f_short, f_news, f_leaders;
-    int reinvest;        /* idle cash: 0 off, 1 buy the HTVI index, 2 pay down margin from it */
+    int f_options, f_short, f_news, f_leaders;   /* f_options/f_short unused, kept for layout */
     /* world defaults for new games */
     int start_cash, custom_cash, ports, operators, harbor, fleet;
 } Settings;

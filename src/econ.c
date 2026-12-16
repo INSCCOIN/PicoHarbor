@@ -1,22 +1,19 @@
 /* The global economy and the event calendar.
  *
- * Demand: six sectors follow one shared trade cycle (a slow sine with its
+ * Demand: five sectors follow one shared trade cycle (a slow sine with its
  * own phase per sector) plus their own AR(1) noise. Each cargo takes its
- * demand from one sector (COM_SECTOR); the hype cargoes (LNG, EV batteries,
- * green ammonia) multiply in a sentiment that booms and busts.
+ * demand from one sector (CG_SECTOR).
  *
  * Fuel: bunker fuel is pulled toward a fair price set by trade volume,
- * inventories (fuel_inv) and the Strait of Hormuz, with daily noise. The
- * futures curve (fuel_fwd) is in contango when inventories are high and in
- * backwardation when tight.
+ * inventories (fuel_inv) and the Strait of Hormuz, with daily noise. 
  *
  * Events: the calendar keeps ~90 days of events scheduled. Some are known
  * ahead (fuel meetings, peak season, tariff deadlines, strike notices,
  * storm forecasts with a probability) and show on the Economy calendar;
- * others (canal blockages, hype swings) arrive unannounced. An event's
+ * others (canal blockages) arrive unannounced. An event's
  * effect lasts for its duration and then fades. Effects cascade through the
  * fleet: a strike or storm slows a port, its queue grows, congestion takes
- * ships out of service, lane utilisation and rates rise, and a closed
+ * ships out of service, spot rates on the pairs it touches rise, and a closed
  * chokepoint adds sailing days and pushes fuel up. */
 #include <stdio.h>
 #include <string.h>
@@ -25,12 +22,12 @@
 #include "internal.h"
 
 const char *const EVK_NAME[NUM_EVK] = { "Storm", "Strike", "Canal block", "Fuel meeting", "Tariff", "Peak season",
-                                        "Holiday", "Hype swing", "Rate decision", "Sanctions" };
-static const uint8_t LEAD[NUM_EVK] = { 10, 21, 0, 90, 45, 90, 90, 0, 90, 30 };   /* days shown ahead */
+                                        "Holiday", "Rate decision", "Sanctions" };
+static const uint8_t LEAD[NUM_EVK] = { 10, 21, 0, 90, 45, 90, 90, 90, 30 };   /* days shown ahead */
 
 #define sec_noise G.ec.sec_noise
-static const float SEC_AMP[NUM_SEC] = { 0.12f, 0.15f, 0.10f, 0.06f, 0.18f, 0.20f };
-static const float SEC_PH[NUM_SEC]  = { 0.0f, 0.6f, 1.2f, 2.5f, 0.9f, -0.5f };
+static const float SEC_AMP[NUM_SEC] = { 0.12f, 0.15f, 0.10f, 0.06f, 0.18f };
+static const float SEC_PH[NUM_SEC]  = { 0.0f, 0.6f, 1.2f, 2.5f, 0.9f };
 
 float season_factor(int day) {
     int d = ((day % DAYS_PER_YEAR) + DAYS_PER_YEAR) % DAYS_PER_YEAR;
@@ -44,27 +41,11 @@ void econ_init(void) {
     e->cycle_amp = rnd_range(0.7f, 1.2f);
     e->fuel = e->fuel_fair = e->fuel_prev = rnd_range(520, 680);
     e->rate = rnd_range(0.03f, 0.055f);
-    for (int i = 0; i < 3; i++) e->hype[i] = rnd_range(0.8f, 1.2f);
     for (int s = 0; s < NUM_SEC; s++) e->sector[s] = 1.0f + SEC_AMP[s] * e->cycle_amp * sinf(e->cycle + SEC_PH[s]);
     e->trade_idx = 1;
 }
 
-float com_demand(int com) {
-    const Econ *e = &G.ec;
-    float d = e->sector[COM_SECTOR[com]];
-    if (is_hype(com)) d *= e->hype[com - NUM_CORE_COM];
-    return d;
-}
-
-/* fuel forward: contango with a glut, backwardation when tight, plus where
- * the spot sits against its fair value (it is expected to drift back) */
-float fuel_fwd(int months) {
-    const Econ *e = &G.ec;
-    float t = months / 12.0f;
-    float carry = 0.06f * e->fuel_inv + 0.02f;
-    float revert = (e->fuel_fair / (e->fuel > 1 ? e->fuel : 1) - 1) * (1 - expf(-t * 3));
-    return e->fuel * expf(carry * t) * (1 + revert);
-}
+float sec_demand(int sec) { return G.ec.sector[sec % NUM_SEC]; }
 
 /* ---------- the calendar ---------- */
 void event_text(const Event *ev, char *b, int len) {
@@ -76,7 +57,6 @@ void event_text(const Event *ev, char *b, int len) {
         case EV_TARIFF:  snprintf(b, len, "Tariff %s-%s", REG_CODE[ev->target >> 4], REG_CODE[ev->target & 15]); break;
         case EV_PEAK:    snprintf(b, len, "Peak season"); break;
         case EV_HOLIDAY: snprintf(b, len, "Lunar New Year"); break;
-        case EV_HYPE:    snprintf(b, len, "%s %s", COM_CODE[NUM_CORE_COM + ev->target], ev->dir > 0 ? "boom" : "bust"); break;
         case EV_RATES:   snprintf(b, len, "Rates %s", ev->dir > 0 ? "hike" : "cut"); break;
         case EV_SANCTION:snprintf(b, len, "Sanctions %s", REG_CODE[ev->target]); break;
         default:         snprintf(b, len, "?"); break;
@@ -89,7 +69,7 @@ static int region_present(int r) {
 }
 
 static int ck_present(int ck) {
-    for (int i = 0; i < G.nlanes; i++) if (G.lane[i].choke == ck) return 1;
+    for (int a = 0; a < G.nports; a++) for (int b = a + 1; b < G.nports; b++) if (port_choke(a, b) == ck) return 1;
     return 0;
 }
 
@@ -102,7 +82,7 @@ static Event *ev_slot(void) {
 static void schedule_one(int start) {
     Event *e = ev_slot();
     if (!e) return;
-    static const uint8_t W[NUM_EVK] = { 22, 14, 5, 8, 6, 0, 0, 7, 6, 3 };
+    static const uint8_t W[NUM_EVK] = { 22, 14, 5, 8, 6, 0, 0, 6, 3 };
     int tot = 0; for (int k = 0; k < NUM_EVK; k++) tot += W[k];
     int r = rnd_int(tot), k = 0;
     while (r >= W[k]) { r -= W[k]; k++; }
@@ -130,11 +110,10 @@ static void schedule_one(int start) {
         case EV_OPEC: e->dur = (int16_t)(20 + rnd_int(40)); e->prob = (uint8_t)(55 + rnd_int(40)); break;
         case EV_TARIFF: {
             int a = rnd_int(NUM_REG), b = rnd_int(NUM_REG);
-            if (a == b || !region_present(a) || !region_present(b) || lane_of(a, b) < 0) { e->done = 1; e->dur = 0; return; }
+            if (a == b || !region_present(a) || !region_present(b)) { e->done = 1; e->dur = 0; return; }
             e->target = (uint8_t)(a << 4 | b); e->dur = (int16_t)(60 + rnd_int(120)); e->prob = (uint8_t)(35 + rnd_int(50));
             break;
         }
-        case EV_HYPE: e->target = (uint8_t)rnd_int(3); e->dur = (int16_t)(15 + rnd_int(40)); e->prob = 100; break;
         case EV_RATES: e->dur = 1; e->prob = (uint8_t)(50 + rnd_int(45)); break;
         case EV_SANCTION: {
             int reg = rnd_int(NUM_REG);
@@ -182,7 +161,7 @@ int event_visible(const Event *e) {
 static void event_start(Event *e) {
     if (rnd_int(100) >= e->prob) {   /* the forecast did not come true */
         char b[40]; event_text(e, b, sizeof b);
-        if (event_visible(e)) news_add(0, NW_EVENT, 255, "%s called off", b);
+        if (event_visible(e)) news_add(0, NW_EVENT, "%s called off", b);
         e->done = 1;
         return;
     }
@@ -193,42 +172,38 @@ static void event_start(Event *e) {
     switch (e->kind) {
         case EV_STORM:
             for (int p = 0; p < G.nports; p++) if (G.port[p].region == e->target) G.port[p].storm_days = e->dur;
-            news_add(-1, NW_EVENT, 255, "%s: ports slow, ships wait offshore", b);
+            news_add(-1, NW_EVENT, "%s: ports slow, ships wait offshore", b);
             break;
         case EV_STRIKE:
             G.port[e->target].strike_days = e->dur;
-            news_add(-1, NW_PORT, 255, "Dockers walk out at %s for ~%d days", G.port[e->target].name, e->dur);
+            news_add(-1, NW_PORT, "Dockers walk out at %s for ~%d days", G.port[e->target].name, e->dur);
             for (int i = 0; i < G.nberths; i++) if (G.berth[i].port == e->target && G.berth[i].owner == 0) pause = 1;
             break;
         case EV_CANAL:
             ec->choke[e->target] = e->sev / 3.0f;
-            news_add(-1, NW_EVENT, 255, "%s %s: ships reroute, fuel and rates jump", CK_NAME[e->target], e->sev >= 3 ? "closed" : "restricted");
+            news_add(-1, NW_EVENT, "%s %s: ships reroute, fuel and rates jump", CK_NAME[e->target], e->sev >= 3 ? "closed" : "restricted");
             pause = 1;
             break;
         case EV_OPEC:
             ec->fuel_inv = clampf(ec->fuel_inv - e->dir * 0.35f * e->sev, -1, 1);
             tone = e->dir > 0 ? -1 : 1;
-            news_add(tone, NW_POLICY, 255, "Producers %s output: bunker fuel %s", e->dir > 0 ? "cut" : "raise", e->dir > 0 ? "climbs" : "eases");
+            news_add(tone, NW_POLICY, "Producers %s output: bunker fuel %s", e->dir > 0 ? "cut" : "raise", e->dir > 0 ? "climbs" : "eases");
             if (e->sev >= 3) pause = 1;
             break;
         case EV_TARIFF:
             ec->tariff[e->target >> 4] |= (uint8_t)(1 << (e->target & 15));
             ec->tariff[e->target & 15] |= (uint8_t)(1 << (e->target >> 4));
-            news_add(-1, NW_POLICY, 255, "%s in force: lane volumes drop", b);
+            news_add(-1, NW_POLICY, "%s in force: cargo between them drops", b);
             break;
-        case EV_PEAK: news_add(1, NW_EVENT, 255, "Peak shipping season begins"); tone = 1; break;
-        case EV_HOLIDAY: news_add(-1, NW_EVENT, 255, "Lunar New Year: Asian factories close"); break;
-        case EV_HYPE:
-            ec->hype[e->target] = clampf(ec->hype[e->target] * (e->dir > 0 ? 1.0f + 0.25f * e->sev : 1.0f - 0.15f * e->sev), 0.2f, 3.0f);
-            news_add(e->dir, NW_EVENT, 255, "%s: %s demand %s", b, COM_NAME[NUM_CORE_COM + e->target], e->dir > 0 ? "soars" : "collapses");
-            break;
+        case EV_PEAK: news_add(1, NW_EVENT, "Peak shipping season begins"); tone = 1; break;
+        case EV_HOLIDAY: news_add(-1, NW_EVENT, "Lunar New Year: Asian factories close"); break;
         case EV_RATES:
             ec->rate = clampf(ec->rate + e->dir * 0.0025f * e->sev, 0.0f, 0.12f);
-            news_add(-e->dir, NW_POLICY, 255, "Central banks %s rates to %.2f%%", e->dir > 0 ? "raise" : "cut", ec->rate * 100);
+            news_add(-e->dir, NW_POLICY, "Central banks %s rates to %.2f%%", e->dir > 0 ? "raise" : "cut", ec->rate * 100);
             break;
         case EV_SANCTION:
             ec->sanction[e->target] = 1;
-            news_add(-1, NW_POLICY, 255, "Sanctions on %s: lanes there lose cargo", REG_NAME[e->target]);
+            news_add(-1, NW_POLICY, "Sanctions on %s: its ports lose cargo", REG_NAME[e->target]);
             break;
     }
     if (pause) raise_pause("%s", b);
@@ -239,14 +214,14 @@ static void event_end(Event *e) {
     e->active = 0; e->done = 1;
     char b[40]; event_text(e, b, sizeof b);
     switch (e->kind) {
-        case EV_CANAL: ec->choke[e->target] = 0; news_add(1, NW_EVENT, 255, "%s reopens to traffic", CK_NAME[e->target]); break;
+        case EV_CANAL: ec->choke[e->target] = 0; news_add(1, NW_EVENT, "%s reopens to traffic", CK_NAME[e->target]); break;
         case EV_TARIFF:
             ec->tariff[e->target >> 4] &= (uint8_t)~(1 << (e->target & 15));
             ec->tariff[e->target & 15] &= (uint8_t)~(1 << (e->target >> 4));
-            news_add(1, NW_POLICY, 255, "%s lifted", b);
+            news_add(1, NW_POLICY, "%s lifted", b);
             break;
-        case EV_SANCTION: ec->sanction[e->target] = 0; news_add(1, NW_POLICY, 255, "%s lifted", b); break;
-        case EV_STRIKE: news_add(1, NW_PORT, 255, "Strike at %s ends", G.port[e->target].code); break;
+        case EV_SANCTION: ec->sanction[e->target] = 0; news_add(1, NW_POLICY, "%s lifted", b); break;
+        case EV_STRIKE: news_add(1, NW_PORT, "Strike at %s ends", G.port[e->target].code); break;
         default: break;
     }
 }
@@ -274,7 +249,7 @@ void econ_day(void) {
     for (int s = 0; s < NUM_SEC; s++) {
         sec_noise[s] = sec_noise[s] * 0.97f + rnd_gauss() * 0.006f;
         float v = 1.0f + SEC_AMP[s] * e->cycle_amp * sinf(e->cycle + SEC_PH[s]) + sec_noise[s] + e->sec_trend[s];
-        e->sec_trend[s] *= 0.995f;           /* scenario nudges fade slowly */
+        e->sec_trend[s] *= 0.995f;           /* trend nudges fade slowly */
         /* seasonal fixtures */
         for (int i = 0; i < MAX_EVENTS; i++) {
             const Event *ev = &G.ev[i];
@@ -287,9 +262,6 @@ void econ_day(void) {
     }
     e->trade_idx = tot / NUM_SEC;
 
-    /* hype sentiment: a random walk pulled back toward 1 */
-    for (int h = 0; h < 3; h++) e->hype[h] = clampf(e->hype[h] + 0.02f * (1 - e->hype[h]) + rnd_gauss() * 0.03f, 0.2f, 3.0f);
-
     /* fuel */
     e->fuel_prev = e->fuel;
     e->fuel_inv = clampf(e->fuel_inv * 0.985f + rnd_gauss() * 0.03f, -1, 1);
@@ -300,6 +272,4 @@ void econ_day(void) {
     /* interest rates drift slowly toward 4% */
     e->rate = clampf(e->rate + (0.04f - e->rate) * 0.002f, 0, 0.12f);
     e->peak_season = season_factor(G.day) - 1;
-    /* world trade grows ~3% a year: cargo demand keeps up with new ships */
-    for (int i = 0; i < G.nassets; i++) if (G.a[i].kind == K_RATE) G.a[i].dem0 *= 1.0f + 0.03f / DAYS_PER_YEAR;
 }

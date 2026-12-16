@@ -218,7 +218,6 @@ int plat_fs_ready(void) {
     if (f_mount(&fs, "", 1) != FR_OK) { sd_deinit(); return 0; }
     FRESULT r = f_mkdir("PicoHarbor");
     if (r != FR_OK && r != FR_EXIST) { f_unmount(""); sd_deinit(); return 0; }
-    f_mkdir("PicoHarbor/Challenges");                 /* custom scenarios and challenges */
     fs_mounted = 1;
     DWORD freec; FATFS *pfs;
     float tot = sd_sectors() / 2097152.0f;           /* GB */
@@ -414,7 +413,7 @@ static void hw_check(int full) {
     gfx_textf(3, drow++, C_FG, C_BG, "autosave %s", slot_info(0, &d, &e, &sd) ? "found" : "empty");
     if (full) {
         step("8 building a test world...");
-        NewGameOpts o = { 1, 50e6, 24, 40, 2, 3 };
+        NewGameOpts o = { 1, 50e6, 24, 15, 2, 3 };
         world_new(&o);
         step("9 simulating 7 hours...");
         for (int i = 0; i < 7; i++) sim_tick();

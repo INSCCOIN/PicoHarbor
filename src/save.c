@@ -3,9 +3,8 @@
  * A save is a small fixed header (so the Saves screen can list a slot
  * without reading all of it) followed by chunks:
  *     tag[4]  element size (u32)  element count (u32)  raw elements
- * one chunk per field of G. Price history is already packed into 16-bit
- * log prices (Bar), so the biggest part of a save is written as is: saves
- * and loads are a few block writes, not number formatting.
+ * one chunk per field of G, written as is: saves and loads are a few
+ * block writes, not number formatting.
  *
  * Old saves still load: structs only ever grow at the end, a chunk's
  * elements are copied up to the smaller of the two sizes and the rest is
@@ -17,7 +16,7 @@
 #include "game.h"
 #include "platform.h"
 
-#define MAGIC 0x56534850u   /* "PHSV" */
+#define MAGIC 0x32534850u   /* "PHS2": v2 saves; v1.x (market) saves are a different game */
 
 typedef struct {
     uint32_t magic, version;
@@ -32,19 +31,14 @@ typedef struct { char tag[4]; void *p; uint32_t size, count; } Field;
 #define F1(t, f)  { t, &G.f, sizeof G.f, 1 }
 #define FA(t, f)  { t, G.f, sizeof G.f[0], sizeof G.f / sizeof G.f[0] }
 static const Field FIELDS[] = {
-    F1("VERS", version), F1("SEED", seed), F1("RNG_", rng), F1("DAY_", day), F1("HOUR", hour), F1("STRT", start_cash),
-    F1("NPRT", nports), F1("NLAN", nlanes), F1("NOPS", nops), F1("NAST", nassets), F1("NVSL", nvessels), F1("NBRT", nberths),
-    FA("PORT", port), FA("LANE", lane), FA("BRTH", berth), FA("VSL_", v), FA("PROJ", pj), FA("ASET", a), FA("BOOK", book),
-    FA("OPER", op), F1("ECON", ec), FA("EVNT", ev),
-    FA("PPOS", ppos), FA("PAVG", pavg), F1("REAL", realized), F1("FEES", fees_paid), F1("BORR", borrow_paid),
-    F1("INTR", interest_paid), F1("OPIN", op_income), F1("SHRT", short_realized),
-    FA("ORDR", ord), F1("NOID", next_oid), FA("OPTS", opt), F1("MCAL", margin_call), FA("WTCH", watch), F1("NWTC", nwatch),
-    FA("ALRT", alert),
-    FA("HIST", hist), F1("HPOS", hist_pos), F1("HN__", hist_n), FA("EQH_", eq_hist), FA("IDXH", idx_hist),
-    FA("FUEH", fuel_hist), FA("CNGH", cong_hist), FA("SECH", sec_hist),
+    F1("VERS", version), F1("SEED", seed), F1("RNG_", rng), F1("DAY_", day), F1("HOUR", hour),
+    F1("NPRT", nports), F1("NCOS", ncos), F1("NSHP", nships), F1("NBRT", nberths),
+    FA("PORT", port), FA("BRTH", berth), FA("SHIP", s), FA("ROUT", r), FA("CTRC", ct), FA("SALE", sale),
+    FA("PROJ", pj), FA("COMP", co), F1("ECON", ec), FA("EVNT", ev),
+    FA("GEN_", gen), FA("WAIT", wait), FA("OFFR", offer),
+    FA("NWH_", nw_hist), FA("CSH_", cash_hist), FA("FUEH", fuel_hist), FA("RATH", rate_hist), F1("HPOS", hist_pos), F1("HN__", hist_n),
     FA("NEWS", news), F1("NWHD", news_head), F1("NWN_", news_n), FA("LOG_", log), F1("LGHD", log_head), F1("LGN_", log_n),
-    FA("TAPE", tape), F1("TPHD", tape_head), F1("TPN_", tape_n),
-    F1("SCN_", scn), F1("RVL_", reveal), F1("IDXA", idx_asset), F1("PKEQ", peak_eq), F1("MXDD", maxdd),
+    F1("OVER", game_over),
 };
 #define NFIELDS (int)(sizeof FIELDS / sizeof FIELDS[0])
 
@@ -60,8 +54,8 @@ int save_game(int slot) {
     if (!f) return 0;
     Header h;
     memset(&h, 0, sizeof h);
-    h.magic = MAGIC; h.version = SAVE_VERSION; h.day = G.day; h.seed = G.seed; h.equity = equity_of(0);
-    scn_title(h.title, sizeof h.title);
+    h.magic = MAGIC; h.version = SAVE_VERSION; h.day = G.day; h.seed = G.seed; h.equity = net_worth(0);
+    snprintf(h.title, sizeof h.title, "%d ports, %d rivals", G.nports, G.ncos - 1);
     G.version = SAVE_VERSION;
     int ok = plat_fwrite(f, &h, sizeof h) == (int)sizeof h;
     for (int i = 0; i < NFIELDS && ok; i++) {
@@ -121,10 +115,7 @@ int load_game(int slot) {
         if (!ok) break;
     }
     plat_fclose(f);
-    if (!ok || !G.nassets) return 0;
-    /* repairs for older versions */
-    if (G.version < 3) for (int i = 0; i < G.nports; i++) if (G.port[i].feeder <= 0) G.port[i].feeder = 1;
-    if (!G.next_oid) G.next_oid = 1;
+    if (!ok || !G.nports) return 0;
     G.version = SAVE_VERSION;
     return 1;
 }

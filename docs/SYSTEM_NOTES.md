@@ -1,205 +1,152 @@
 # PicoHarbor system notes
 
-How the simulation fits together, and where to change things. All game code
-is portable C11 in `src/`; the platform layer (`platform/picocalc/main.c`,
-`platform/desktop/main.c`) implements `src/platform.h` and nothing else.
+How the game fits together, for anyone changing it. Version 2.0: the
+shipping line game (routes, ships, ports). The 1.x freight market is gone.
 
-## The state
+## State and time
 
-Everything that is saved lives in one struct, `Game G` (`game.h`), with
-fixed-size arrays (no heap). Limits are `#define`s at the top of `game.h`
-(`MAX_PORTS 24`, `MAX_OPS 41`, `MAX_VESSELS 200`, `MAX_ASSETS 64`, `HIST 160`
-daily bars...). The game state is about 178 KB; the Pico has room for
-growth, but check `arm-none-eabi-size` after raising a limit (the link
-fails if the heap would drop under 4 KB).
+All saved state is one struct, `Game G` (`src/game.h`, about 90 KB): ports,
+berths, ships with their cargo lots, routes, contracts, the second-hand
+list, port projects, companies, the economy, events, the cargo tables, the
+history rings, news and the log. There is no heap use in the game code.
 
-The UI state `U` (`ui.h`) is not saved. Settings `CFG` (`settings.h`) go to
-`settings.config`.
+`sim_tick()` (`sim.c`) is one game hour:
 
-Randomness only comes from `rnd_*()` (`rng.c`), seeded from the world seed
-and stored in `G.rng`, so a save replays exactly. Never call `rand()` or
-use the clock inside the simulation.
+- `econ_hour()`: storms fade.
+- `ships_hour()`: every ship moves through its states (below), burning fuel.
+- every 24th hour, `day_close()`: `econ_day()` (events, sectors, fuel,
+  interest rate), `cargo_day()` (cargo generation, capacity on each pair,
+  contracts, second-hand list weekly), `ships_day()` (port queues and
+  congestion, crew and upkeep, ageing, auto dry docks, finished projects),
+  `companies_day()` (interest, morale, emergency credit, bankruptcy, the AI),
+  weekly news, the history rings; every 30th day `companies_month()` rolls
+  the P&L.
 
-## One hour: `sim_tick()` (`sim.c`)
+The random generator is xorshift64* on `G.rng` (`rng.c`), so a seed and the
+world sizes always give the same game, and a loaded save replays exactly.
+
+## Geography (`world.c`)
+
+36 catalogue ports in 14 sea basins; a world takes the four core hubs (SHA,
+RTM, LAX, SIN), then one hub per region, then random ports. Each port has
+export and import weights for the five cargoes, berths, cranes, depth
+(0-3: the biggest ship size that calls without lightering) and rail.
+
+`port_dist(a, b)` is the basin-to-basin sea distance (a hand table, roughly
+real) plus 0.6 x the way from each port to its basin centre; within one
+basin, great-circle x 1.25. A chokepoint on the way (`port_choke`) adds a
+detour scaled by how closed it is (`G.ec.choke`). Distances are cached per
+day.
+
+## Cargo and rates (`cargo.c`)
+
+Daily, for every ordered port pair and cargo:
 
 ```
-econ_hour()      sectors, hype, fuel, storms, chokepoints   (econ.c)
-fleet_hour()     voyages: idle -> wait -> load -> sail -> dock   (fleet.c)
-for each asset:
-  fair = asset_fair(i)   fundamental value + named drivers
-  book_mm(i)             market maker re-quotes around the price  (book.c)
-  noise_trade(i)         background flow toward fair value
-ai_hour()        AI operators trade                          (ai.c)
-orders_hour()    player stops, trails, TWAP slices, brackets (book.c)
-alerts
-at hour 24: day_close()   (sim.c)
+gen  = K[c] * exp[o][c] * imp[d][c] * REG_W[region o][region d] / 10
+       * sector demand * season * tariff/sanction factor
+       * (3000 / (nm + 2000))^0.3 * strike/storm at the origin * rail * reputation
+wait = wait * 0.97 + 0.35 * gen          (what is ready for a ship at o)
 ```
 
-`day_close()` runs the daily jobs: `econ_day()` (cycle, calendar,
-events), `fleet_day()` (ship values, projects, warehouses, spillover),
-`ai_day()`, `opt_day()` (expiries), borrow fees and margin interest,
-`margin_check()`, packing the day's bar into history, `news_close()`
-(explains the day's moves), `scn_day()` (goal check), and on month ends
-`ai_month()` (capital flows, blow-ups, entrants).
+`offer[o][d][c]` is recomputed daily: each ship on an active route adds
+`capacity / loop days / (stops - 1)` to every ordered pair of its stops.
 
-## Prices
+```
+pressure  = clamp(sqrt((gen + e) / (0.5 gen + 0.7 offer + e)), 0.5, 2.2)
+spot_rate = CG_RATE[c] * (nm / 1000)^0.85 * pressure
+            * (0.7 + 0.3 fuel / 600) * (1 + 0.25 choke)
+```
 
-Each instrument (`Asset`) has a **fair value** from fundamentals and a
-**traded price** from the book. They are linked only by order flow: noise
-traders and AI operators lean toward fair value, so the price follows it
-with lag, overshoot and noise.
+Lot revenue is fixed when cargo is loaded (`units x spot rate` then, or the
+contract rate) and paid on delivery.
 
-- **Lane rates** (`K_RATE`): demand on the lane (sector demand x lane
-  weight x hype x season x policy) against **smoothed fleet capacity**
-  (`sup_s`; ships sailing the lane plus a background charter market),
-  raised to an elasticity of 2.2 and clamped to 0.3–4.5x the base rate.
-  Detours and congestion remove capacity; fuel adds a cost pass-through.
-- **Slots** (`K_SLOT`): berth occupancy and congestion at the port.
-- **Fuel**: an inventory model (tight/glut) mean-reverting to a fair price
-  moved by producer events; `fuel_fwd(m)` gives the term curve, which the
-  `FUEL nM` futures track (`fut_fair`).
-- **Indexes**: weighted baskets of the above.
+## Ships (`ship.c`)
 
-`asset_fair()` also fills `drv[]`, the log contribution of each driver
-(`DR_DEMAND`, `DR_CAPACITY`, `DR_FUEL`, `DR_CONGEST`, `DR_DISRUPT`,
-`DR_FLOW`, `DR_SEASON`, `DR_POLICY`). At the close `news.c` compares
-`drv` with `drv_prev` to say *why* a price moved. A new driver needs a
-`DR_*` value and a `DR_NAME` entry.
+States: `VS_BUILD` (yard), `VS_IDLE`, `VS_WAIT` (queue for a berth),
+`VS_BERTH`, `VS_SAIL`, `VS_DOCK` (dry dock), `VS_LAID`.
 
-## The order book (`book.c`)
+- **Port call** (`port_call`, when a berth is free): unload lots for this
+  port (or, at 50%, lots for ports no longer on the route); pay dues
+  (`fee x size^0.7`, x1.5 when too deep, x0.3 at your own berth, x the
+  owner's price at a rival's berth and paid to that owner); load contract
+  cargo, then spot cargo for the stops ahead sorted by `rate x capacity`.
+  Handling hours = `8 + 30 x moved fraction x size / (cranes / 6)`, x0.7 with
+  cargo gear, x1.5 in a storm, +24 h when lightering, x(1.3 - 0.006 morale);
+  a strike stops the clock.
+- **Capacity**: `ship_cap(hull, size, cargo)`; a ship's lots share one
+  space budget (the sum of `units / capacity` stays under 1), so a
+  multi-purpose ship can mix cargoes.
+- **Sailing**: hours = nm / knots, x(1 + 0.3 storm at the destination).
+  Knots = hull knots x engine x speed (slow 0.75, eco 0.87, fast 1.10).
+  Fuel t/day = hull fuel x size x speed^3, x0.85 eco engine, x1.25 fast
+  engine, x(1.15 - 0.15 condition); 10% of that in port. Scrubbers buy fuel
+  at 82%, a hull coating burns 5% less.
+- **Wear**: condition falls 0.00005 an hour at sea x speed factor (x0.8 with
+  coating). Under 0.55, breakdown chance per hour `(0.55 - cond) x 0.004 x
+  (1.5 - morale/100)`: 48-120 h lost, 0.5% of the newbuild price.
+- **Dry dock**: 1.5% of newbuild x (1 + 0.05 age) x (1.5 - 0.5 cond), plus
+  refits (scrubber 4%, coating 1.5%, gear 3%); 12 days + 5 per refit.
+  Booked work starts when the ship next leaves a berth (or at once if idle).
+- **Daily costs**: crew (`crew_cost_day`: by size x wage policy; 20% laid
+  up), upkeep 0.08 x newbuild $k x (1 + 0.05 age).
+- **Value**: newbuild x (1 - 0.04 age) x (0.7 + 0.3 cond) x trade-cycle
+  factor; berths are valued at `berth_price_k` (about four years of the
+  dues they take).
 
-Each asset has a `Book` of up to 10 bid and 10 ask levels. Quotes carry an
-owner (−1 market maker, 0 player, 1..40 AI) and an order id. Taking
-liquidity walks the book (`book_exec`); what is left is filled by the
-market maker at a worse price with price impact. The market maker's
-spread widens with congestion and volatility: that is the slippage the
-player feels in a jammed port.
+`route_estimate()` is used by the route editor and by the AI: for each stop,
+the cargo that would wait over one loop for the stops ahead, up to the
+ship's space, at today's rates, minus fuel, dues, crew and upkeep.
 
-Player order types are in `order_place()`: `OT_MKT`, `OT_LMT`, `OT_STP`,
-`OT_TRAIL`, `OT_TWAP`, `OT_BRK` (which spawns `OT_TP` + `OT_SL`, one
-cancels the other). Triggers are checked in `orders_hour()`. A new order
-type needs: an `OT_*` value and `OT_NAME` entry, a case in `order_place()`
-and in `orders_hour()`, and a ticket entry (`TICKET_TYPES` in
-`ui_trade.c`).
+## Companies (`company.c`)
 
-`on_fill()` is the only place positions, average cost, cash and realised
-P&L change for an instrument fill; it plays the fill sound and handles
-auto-pause.
+`pay(co, line, usd)` is the one way money moves for income and running
+costs; it books to a P&L line. Capital moves (ships, berths, projects,
+loans) change cash directly.
 
-## Ships, ports and berths (`fleet.c`)
-
-A `Vessel` cycles `VS_IDLE → VS_WAIT` (queue for a berth) `→ VS_LOAD →
-VS_SAIL → ` arrival. Handling time depends on cranes, queue time on
-free berths (assigned berths skip the queue), sailing time on the lane and
-any detour. Revenue is settled on departure: capacity x load x rate (the
-rate locked at loading, else spot) − fuel − running costs − port dues.
-Load depends on lane utilisation and the operator's reliability.
-
-Ports track congestion (queue vs berths and handling), occupancy,
-reputation, strikes and storms. Berth owners earn the dues of every call.
-`berth_price_k()` prices berths off a 20-day average of the port's slot
-market, damped, so harbour values don't swing with one busy week.
-
-Ship management (v1.1): `Vessel.speed` (`SP_*`, 0 = normal so old saves
-are unchanged) scales sailing time, fuel and wear (`SP_TIME`, `SP_FUEL`,
-`SP_WEAR` at the top of `fleet.c`). `refits` holds fitted `RF_*` bits;
-`pending` holds refits and `RF_MAINT` booked for the next dry dock, which
-starts at departure (or at once if the ship is idle, queued or laid up) as
-state `VS_DOCK`. Worn ships (condition under 0.55) can break down at sea in
-`fleet_hour()`. `leg_estimate()` is the single estimate of a leg's net,
-used by the Routes and Fleet screens; `depart()` books the real one with the
-same `leg_costs()`. To add a refit: an `RF_*` bit below `RF_MAINT`, a name,
-price and yard days (`RF_PCT`, `RF_DAYS`), and its effect.
-
-Berth dues: `Berth.price` is the owner's multiplier (0 = 1.0, see
-`berth_mult()`). Dues are charged at it, `free_berth()` scores cheaper
-berths higher for other operators' ships, and feeder calls pick berths
-weighted by 1/price cubed.
-
-Projects (`Project`, `PJ_*`) are paid up front and finish after
-`project_days()`. To add a project: a `PJ_*` value, `PJ_NAME`, cost and
-days in `project_cost_k()` / `project_days()`, its effect where projects
-complete in `fleet_day()`, and a word in `project_kind()` (`ui_trade.c`).
-
-All player and AI physical actions go through `act_*()` functions with an
-`owner` argument, so the AI uses exactly the player's rules.
+- Bank: limit 60% of `fleet_value`; rate = base + 2% + 6% x leverage;
+  interest daily. Negative cash borrows automatically up to the limit.
+  60 days with negative cash and net worth: bankrupt (the player) or
+  replaced by a new line (AI).
+- Morale moves 3% a day toward `40 + 15 x wage level` (-5 when unreliable).
+- AI, weekly per company: speed by fuel price; delete routes that lost a
+  quarter of their revenue last month; place idle ships on the best route
+  (own routes discounted by ships already on them, against 40 sampled new
+  loops); lay up ships with nothing that pays and sell after half a year;
+  take board contracts whose weekly volume is under 40% of the loop's
+  capacity; buy second-hand or order newbuilds when cash allows; buy a
+  berth at home; repay or borrow.
 
 ## Economy and events (`econ.c`)
 
-Six demand sectors follow a shared trade cycle plus their own trend and
-AR(1) noise. Commodity demand (`com_demand`) mixes sectors (`COM_SECTOR` in
-`internal.h`). Events (`Event`, `EV_*`) are scheduled by `cal_schedule()`
-to keep about 90 days of calendar filled; each kind has a lead time (how
-far ahead it is visible) and a forecast probability. `event_start()` /
-`event_end()` apply and undo effects. To add an event kind: an `EV_*`
-value, `EVK_NAME`, scheduling odds and lead in `cal_schedule()`, effects in
-`event_start()`/`event_end()`, and text in `event_text()`.
+Five sectors follow a shared trade cycle (one turn in about four years)
+with their own phase and AR(1) noise. Fuel is pulled toward a fair price
+set by trade, inventories and Hormuz. The calendar keeps about 20 events
+scheduled up to 90 days ahead; many are visible in advance with a
+probability (0 News, V twice).
 
-## AI operators (`ai.c`)
+## UI (`ui*.c`)
 
-`Operator` holds cash, instrument positions, strategy (`ST_HUB`,
-`ST_NICHE`, `ST_COST`, `ST_SPEC`, `ST_VERT`, `ST_TRAMP`), skill (signal
-quality), risk and focus. `ai_hour()` trades toward a target position from
-a noisy read of fair value; `ai_day()` scores lanes and buys, sells,
-reroutes or lays up ships, buys berths and invests. Blow-ups are wound down
-or acquired, and a new entrant takes the seat (`joined_gen`).
-A new strategy needs an `ST_*` value, `STRAT_NAME`/`STRAT_DESC`, and cases
-in `ai_day()` and the target-position code.
+`ui.c`: frame loop, clock, header, tabs, footer, global keys, sound, the
+player's ship/route numbering. Screens: `ui_company.c` (1, 8, 9, 0),
+`ui_routes.c` (2 and the editor, 7 map), `ui_fleet.c` (3, 4), `ui_ports.c`
+(5, 6), `ui_more.c` (saves, help, menu, new game, settings), `ui_cmd.c`
+(pick list popup, command line). Each screen is a `scr_*` draw function and
+a `key_*` handler returning 1 when it used the key.
 
-## Commodities, ports, lanes (`world.c`)
+## Extending
 
-Catalogues at the top of `world.c`: 36 ports (name, code, region, hub,
-depth, fee...) and 14 lanes (regions, chokepoint, days, cargo weights per
-commodity). `world_new()` picks ports and lanes for the world size, builds
-berths, ships and operators, and `make_assets()` lists the instruments
-(capped by `MAX_ASSETS`). A new commodity needs a `CM_*` value (before
-`NUM_COM`; hype cargoes are those `>= NUM_CORE_COM`), its code/name/unit,
-sector mix, lane weights and ship sizes.
-
-## Scenarios (`scenario.c`, `custom.c`)
-
-A `ScnDef` describes a world (seed, cash, sizes), starting conditions
-(fuel, congestion, cycle, hype, a closed chokepoint, harbour, fleet) and a
-goal (`GL_*`, target, months, rule bits `R_*`, floor). `scn_build()` makes
-the world from it; `scn_day()` checks the goal. Challenges derive a
-`ScnDef` from a six-digit code (`scn_def_code`). Share codes pack a
-`ScnDef` into 100 bits, base32 (`code_encode`/`code_decode`): adding
-fields means bumping the code layout, so keep old codes decoding.
-
-## Saves (`save.c`)
-
-`FIELDS[]` lists every saved part of `G` with a 4-character tag. A save is
-a header plus one chunk per field: tag, element size, count, raw bytes. On
-load, a chunk copies the smaller of the stored and current element size
-and zero-fills the rest; unknown tags are skipped. So:
-
-- **add fields only at the end of a struct**, and give new state a sane
-  zero default or repair it in `load_game()`;
-- a new top-level field gets a new tag in `FIELDS[]`;
-- bump `SAVE_VERSION` when a repair step depends on the version.
-
-## UI
-
-The tabs are `SCR_MARKET` … `SCR_ECON` (keys 1-0); Log, Saves and Help
-sit outside the tab row (`L` on News / `F4`, `F9`, `F1`). The management
-screens live in `ui_manage.c`, with a small modal pick-list popup used for
-buying ships, dry docks and refits, routing and investments.
-
-`ui.c` owns the frame: header, tabs, footer, message line, global keys and
-the clock. Each screen is a `scr_*()` draw function and a `key_*()`
-handler returning 1 if it used the key; add a screen by adding an `SCR_*`
-value, both functions, and cases in `draw()` and the key dispatch in
-`ui_frame()`. Drawing is text cells (53 x 26, `gfx_text*`) plus pixels for
-charts; `gfx.c` only resends rows that changed.
-
-Commands are parsed in `run_command()` (`ui_trade.c`): tokens are upper
-cased, `asset_at()` matches one- or two-word tickers, `num()` accepts
-`k`/`m` suffixes. Add a verb there and a line to the help page
-(`ui_more.c`).
-
-## Testing
-
-`platform/desktop/picoharbor_host --selftest` runs the engine checks and a
-two-year soak; add a `CHECK()` for every new mechanic. `--script` drives
-the real UI with keys and commands; `tools/shots.sh` regenerates the
-screenshots in `docs/screens/`.
+- **A cargo**: add to the `CG_*` enum and the name tables (`world.c`), a
+  `CG_RATE`, `CG_SECTOR`, `K_GEN`, a column in each port's export/import
+  strings and in `HULL_CAP`. Bump `SAVE_VERSION`: `gen/wait/offer` change
+  shape, so old saves of that format need a conversion or a new magic.
+- **A hull**: `HT_*`, `HULL_CAP`, `HULL_MAIN`, `HULL_KNOTS`, `HULL_FUEL`,
+  `HULL_PRICE`, the names, and the `order` command's keywords.
+- **A port**: a line in `PORTS[]` (code, region, basin, hub, lon/lat x10,
+  export and import digits).
+- **An event**: `EV_*`, its name and lead time, `schedule_one`,
+  `event_start`/`event_end`.
+- **A screen**: a `SCR_*` value, `scr_*`/`key_*`, the switch in `draw()` and
+  `ui_frame()`, a footer hint.
+- **A save field**: append it to its struct (never insert) or to `Game`,
+  and add a chunk to `FIELDS[]` in `save.c`. Old saves load it as zero.
