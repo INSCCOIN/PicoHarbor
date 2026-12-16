@@ -46,9 +46,9 @@ key :
 text assign BERTH 3 to VESSEL 14
 shot docs/screens/16_command.ppm
 key esc
-theme 1
+theme 2
 shot docs/screens/17_theme_green.ppm
-theme 3
+theme 6
 shot docs/screens/18_theme_synthwave.ppm
 theme 0
 scenario 0
