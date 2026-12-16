@@ -11,3 +11,4 @@ float asset_congestion(int ai);
 int   event_visible(const Event *e);
 void  book_ai_limit(int ai, int side, float px, float qty, int owner);
 float lane_policy(int lane);                 /* tariffs and sanctions: demand multiplier */
+uint32_t vessel_cap(int type, int size);

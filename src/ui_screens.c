@@ -607,6 +607,7 @@ void scr_news(void) {
 
 int key_news(int k) {
     int n = news_rows();
+    if (k == 'l' || k == 'L') { U.screen = SCR_LOG; return 1; }
     if (k == K_UP) { if (U.nscroll > 0) U.nscroll--; return 1; }
     if (k == K_DOWN) { if (U.nscroll < n - 1) U.nscroll++; return 1; }
     if (k == K_PGDN) { U.nscroll += 10; if (U.nscroll > n - 1) U.nscroll = n > 0 ? n - 1 : 0; return 1; }
@@ -653,6 +654,7 @@ int key_log(int k) {
     if (k == K_UP) { if (U.lscroll > 0) U.lscroll--; return 1; }
     if (k == K_DOWN) { if (U.lscroll < n - 1) U.lscroll++; return 1; }
     if (k == 't' || k == 'T') { U.ltape = !U.ltape; U.lscroll = 0; return 1; }
+    if (k == K_ESC || k == 'l' || k == 'L') { U.screen = SCR_NEWS; return 1; }
     return 0;
 }
 

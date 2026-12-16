@@ -34,7 +34,88 @@ float project_cost_k(int kind, int port) {
 }
 
 /* per unit per day at the base rate: running cost 42%, fuel 20% at $600/t */
+static void pay(int owner, double usd);
 static float unit_day(int type) { return COM_BASE[type] / 20.0f; }
+
+/* ---------- ship management: speed, refits, dry dock ---------- */
+/* sailing time and fuel by speed: fuel burn goes roughly with speed cubed */
+static const float SP_TIME[NUM_SP] = { 1.0f, 1.35f, 1.15f, 0.88f };
+static const float SP_FUEL[NUM_SP] = { 1.0f, 0.45f, 0.70f, 1.45f };
+static const float SP_WEAR[NUM_SP] = { 1.0f, 0.70f, 0.85f, 1.40f };
+float speed_time(int sp) { return SP_TIME[sp % NUM_SP]; }
+float speed_fuel(int sp) { return SP_FUEL[sp % NUM_SP]; }
+
+static float refit_fuel(int refits) {
+    return (refits & RF_SCRUB ? 0.88f : 1.0f) * (refits & RF_ENGINE ? 0.85f : 1.0f);
+}
+/* refit price, % of a newbuild, and yard days */
+static const float RF_PCT[NUM_RF] = { 0.04f, 0.08f, 0.02f, 0.03f };
+static const uint8_t RF_DAYS[NUM_RF] = { 20, 30, 10, 15 };
+static int rf_index(int rf) { for (int i = 0; i < NUM_RF; i++) if (rf == 1 << i) return i; return -1; }
+
+float refit_cost_k(const Vessel *v, int rf) {
+    int i = rf_index(rf);
+    return i < 0 ? 0 : vessel_newbuild_k(v->type, v->size) * RF_PCT[i];
+}
+float drydock_cost_k(const Vessel *v) {
+    return vessel_newbuild_k(v->type, v->size) * 0.015f * (1.0f + v->age * 0.05f) * (1.5f - 0.5f * v->cond);
+}
+int drydock_days(int bits) {
+    int d = 12;
+    for (int i = 0; i < NUM_RF; i++) if (bits & (1 << i) && RF_DAYS[i] > d) d = RF_DAYS[i];
+    return d;
+}
+float berth_mult(const Berth *b) { return b->price > 0 ? b->price : 1.0f; }
+
+float vessel_price_k(int type, int size, int newbuild) {
+    int vx = -1;
+    for (int i = 0; i < G.nassets; i++) if (G.a[i].kind == K_VSL) vx = i;
+    return vessel_newbuild_k(type, size) * (newbuild ? 1.0f : 0.92f * (vx >= 0 ? G.a[vx].price / 1000.0f : 1) * 1.05f);
+}
+
+/* fuel and running costs of a leg */
+static void leg_costs(int type, uint32_t cap, float days, int sp, int refits, float cond, double *fuel, double *opex) {
+    *fuel = (double)cap * unit_day(type) * 0.20f / 600.0f * G.ec.fuel * days * (1.15f - 0.1f * cond) * speed_fuel(sp) * refit_fuel(refits);
+    *opex = (double)cap * unit_day(type) * 0.42f * (days + 2.0f);
+}
+
+/* what a ship of this kind would net on its next leg at today's spot rate */
+double leg_estimate(int type, int size, int lane, int sp, int refits, float cond, float *days_out) {
+    const Lane *l = &G.lane[lane];
+    float days = l->days * (1.0f + l->detour) * speed_time(sp);
+    int ai = asset_of(K_RATE, type, lane, 0);
+    if (ai < 0) { if (days_out) *days_out = days; return 0; }
+    float util = G.a[ai].util;
+    float load = clampf(util < 1.05f ? util : 1.05f, 0.2f, 1.0f);
+    uint32_t cap = vessel_cap(type, size);
+    double rev = (double)cap * load * G.a[ai].price, fuel, opex;
+    leg_costs(type, cap, days, sp, refits, cond, &fuel, &opex);
+    if (days_out) *days_out = days;
+    return rev - fuel - opex;
+}
+
+static void start_dock(Vessel *v) {
+    int vi = (int)(v - G.v);
+    int bits = v->pending;
+    float cost = drydock_cost_k(v);
+    for (int i = 0; i < NUM_RF; i++) if (bits & (1 << i)) cost += refit_cost_k(v, 1 << i);
+    pay(v->owner, -cost * 1000.0);
+    v->maint_k += cost;
+    v->state = VS_DOCK;
+    v->eta = (int16_t)(drydock_days(bits) * HOURS_PER_DAY);
+    if (v->owner == 0) {
+        char m[16]; fmt_money(m, cost * 1000.0);
+        log_add(0, "V%d %s into dry dock at %s, %d days, %s", vi, v->name, G.port[v->port].code, drydock_days(bits), m);
+    }
+}
+
+static void end_dock(Vessel *v) {
+    v->refits |= v->pending & 0x0F;
+    v->pending = 0;
+    v->cond = 1.0f;
+    v->state = VS_WAIT; v->wait_h = 0;
+    if (v->owner == 0) { log_add(1, "V%d %s back from dry dock", (int)(v - G.v), v->name); raise_pause("%s out of dry dock", v->name); }
+}
 
 float vessel_rate(const Vessel *v) {
     int ai = asset_of(K_RATE, v->type, v->lane, 0);
@@ -93,7 +174,7 @@ static int free_berth(const Vessel *v, int port) {
         if (b->port != port || b->vessel >= 0) continue;
         if (b->reserved >= 0 && b->reserved != vi && G.v[b->reserved].owner == b->owner && G.v[b->reserved].port == port
             && (G.v[b->reserved].state == VS_WAIT || (G.v[b->reserved].state == VS_SAIL && G.v[b->reserved].eta < 24))) continue;
-        int s = b->owner == v->owner ? 3 : b->owner < 0 ? 2 : 1;
+        int s = b->owner == v->owner ? 100 : (int)(20 - berth_mult(b) * 10 - (b->owner >= 0 ? 0.5f : 0));
         if (s > bs) { bs = s; best = i; }
     }
     return best;
@@ -105,6 +186,7 @@ static int handling_hours(const Vessel *v, const Port *p) {
     if (p->strike_days > 0) h *= 5.0f;
     if (p->storm_days > 0) h *= 1.8f;
     if (p->rail) h *= 0.85f;
+    if (v->refits & RF_GEAR) h *= 0.75f;
     return (int)(h < 6 ? 6 : h > 400 ? 400 : h);
 }
 
@@ -116,7 +198,7 @@ static void dock(Vessel *v, int b) {
     v->state = VS_LOAD;
     v->eta = (int16_t)handling_hours(v, p);
     /* port dues to whoever owns the berth (or the port authority) */
-    float dues = p->fee * 1000.0f * (0.6f + 0.25f * v->size);
+    float dues = p->fee * 1000.0f * (0.6f + 0.25f * v->size) * berth_mult(B);
     int to = B->owner >= 0 ? B->owner : p->authority;
     if (to != v->owner) {
         pay(to, dues);
@@ -142,13 +224,15 @@ static void depart(Vessel *v) {
     Lane *l = &G.lane[v->lane];
     undock(v);
     if (v->lay) { v->state = VS_LAID; v->lay = 0; if (v->owner == 0) log_add(0, "VESSEL %d %s laid up at %s", vi, v->name, G.port[v->port].code); return; }
+    if (v->auto_dock && v->cond * 100 < v->auto_dock) v->pending |= RF_MAINT;
+    if (v->pending) { start_dock(v); return; }
     int at = v->port;
     int to;
     int ballast = 0;
     if (at == l->a) to = l->b, v->dir = 0;
     else if (at == l->b) to = l->a, v->dir = 1;
     else { to = l->a; v->dir = 1; ballast = 1; }   /* repositioning to a new lane */
-    float days = ballast ? 8.0f : l->days * (1.0f + l->detour);
+    float days = (ballast ? 8.0f : l->days * (1.0f + l->detour)) * speed_time(v->speed);
     int ai = asset_of(K_RATE, v->type, v->lane, 0);
     float util = ai >= 0 ? G.a[ai].util : 0.8f;
     float rel = G.op[v->owner].reliability;
@@ -157,8 +241,8 @@ static void depart(Vessel *v) {
     if (pa->strike_days > 0) load *= 0.6f;
     float rate = v->locked > 0 ? v->locked : vessel_rate(v);
     double rev = (double)v->cap * load * rate;
-    double fuel = (double)v->cap * unit_day(v->type) * 0.20f / 600.0f * G.ec.fuel * days * (1.15f - 0.1f * v->cond);
-    double opex = (double)v->cap * unit_day(v->type) * 0.42f * (days + 2.0f);
+    double fuel, opex;
+    leg_costs(v->type, v->cap, days, v->speed, v->refits, v->cond, &fuel, &opex);
     double net = rev - fuel - opex;
     v->load = load;
     v->pnl_leg = (float)(net / 1000.0);
@@ -185,6 +269,22 @@ void fleet_hour(void) {
             case VS_SAIL: {
                 float storm = G.ec.storm[G.port[v->port].region];
                 if (rnd_f() >= storm * 0.4f) v->eta--;
+                /* worn ships break down */
+                if (v->cond < 0.55f && rnd_f() < (0.55f - v->cond) * 0.004f) {
+                    int delay = 48 + rnd_int(72);
+                    float cost = vessel_newbuild_k(v->type, v->size) * 0.005f;
+                    v->eta = (int16_t)(v->eta + delay);
+                    v->cond = clampf(v->cond + 0.05f, 0, 1);
+                    v->breakdowns++; v->late++;
+                    v->maint_k += cost;
+                    pay(v->owner, -cost * 1000.0);
+                    if (v->owner >= 0) G.op[v->owner].reliability = G.op[v->owner].reliability * 0.9f + 20.0f * 0.1f;
+                    if (v->owner == 0) {
+                        char m[16]; fmt_money(m, cost * 1000.0);
+                        log_add(-1, "V%d %s BROKE DOWN: %dh late, repairs %s", i, v->name, delay, m);
+                        raise_pause("%s broke down at sea", v->name);
+                    }
+                }
                 if (v->eta <= 0) {
                     v->state = VS_WAIT; v->wait_h = 0;
                     if (v->lay) { v->state = VS_LAID; v->lay = 0; break; }
@@ -200,6 +300,9 @@ void fleet_hour(void) {
             }
             case VS_LOAD:
                 if (--v->eta <= 0) depart(v);
+                break;
+            case VS_DOCK:
+                if (--v->eta <= 0) end_dock(v);
                 break;
             case VS_IDLE:
                 v->state = VS_SAIL; v->port = G.lane[v->lane].a; v->eta = 24 * 3;
@@ -263,9 +366,17 @@ void fleet_day(void) {
             }
             continue;
         }
-        if (v->state == VS_SAIL) v->cond = clampf(v->cond - 0.0004f, 0.2f, 1);
+        if (v->state == VS_SAIL) v->cond = clampf(v->cond - 0.0011f * SP_WEAR[v->speed % NUM_SP] * (v->refits & RF_COAT ? 0.6f : 1.0f) * (1 + v->age * 0.02f), 0.2f, 1);
+        /* AI captains pick a speed for the fuel price and the market */
+        if (v->owner > 0 && (G.day + i) % 30 == 0) {
+            int ai = asset_of(K_RATE, v->type, v->lane, 0);
+            float util = ai >= 0 ? G.a[ai].util : 0.8f;
+            int cost = G.op[v->owner].strat == ST_COST;
+            v->speed = G.ec.fuel > 720 || cost ? (util < 0.8f ? SP_SLOW : SP_ECO) : util > 1.0f ? SP_FAST : SP_NORMAL;
+            if (!v->auto_dock) v->auto_dock = 45;
+        }
         if (v->state == VS_LAID) { v->cond = clampf(v->cond - 0.0001f, 0.2f, 1); pay(v->owner, -(double)v->cap * unit_day(v->type) * 0.08f); }
-        if (G.day % DAYS_PER_YEAR == 0 && G.day) { v->age++; v->pnl_ytd = 0; }
+        if (G.day % DAYS_PER_YEAR == 0 && G.day) { v->age++; v->pnl_ytd = 0; v->maint_k = 0; }
         v->value = vessel_newbuild_k(v->type, v->size) * clampf(1.0f - v->age * 0.04f, 0.15f, 1) * vsl * (0.7f + 0.3f * v->cond);
         /* old, worn ships are scrapped */
         if (v->age > 28 && v->state == VS_SAIL && v->eta < 2 && rnd_int(60) == 0) {
@@ -290,8 +401,13 @@ void fleet_day(void) {
             int cand[24], n = 0;
             for (int b = 0; b < G.nberths && n < 24; b++) if (G.berth[b].port == p) cand[n++] = b;
             if (!n) break;
-            Berth *B = &G.berth[cand[rnd_int(n)]];
-            float dues = P->fee * 1000.0f * 0.35f;
+            /* cheaper berths win more of the feeder calls */
+            float wsum = 0, w[24];
+            for (int k = 0; k < n; k++) { float m = berth_mult(&G.berth[cand[k]]); w[k] = 1.0f / (m * m * m); wsum += w[k]; }
+            float x = rnd_f() * wsum; int pick = n - 1;
+            for (int k = 0; k < n; k++) { x -= w[k]; if (x <= 0) { pick = k; break; } }
+            Berth *B = &G.berth[cand[pick]];
+            float dues = P->fee * 1000.0f * 0.35f * berth_mult(B);
             int to = B->owner >= 0 ? B->owner : P->authority;
             pay(to, dues);
             B->calls += 1; B->earned += dues / 1000.0f;
@@ -327,9 +443,7 @@ int act_buy_vessel(int owner, int type, int size, int lane, int newbuild) {
     if (asset_of(K_RATE, type, lane, 0) < 0) return fail("No %s trade on that lane", COM_CODE[type]);
     if (owner == 0 && is_hype(type) && scn_forbids(R_NOHYPE)) return fail("%s", scn_forbids(R_NOHYPE));
     size = clampi(size, 0, 3);
-    int vx = asset_of(K_VSL, 0, 0, 0);
-    for (int i = 0; i < G.nassets; i++) if (G.a[i].kind == K_VSL) vx = i;
-    float price = vessel_newbuild_k(type, size) * (newbuild ? 1.0f : 0.92f * (vx >= 0 ? G.a[vx].price / 1000.0f : 1) * 1.05f);
+    float price = vessel_price_k(type, size, newbuild);
     if (G.op[owner].cash < price * 1000.0) return fail("Not enough cash for the ship%s", "");
     int vi = add_vessel(owner, type, size, lane);
     if (vi < 0) return fail("The world fleet is full%s", "");
@@ -479,4 +593,50 @@ float port_thru_owner(int owner) {
     float t = 0;
     for (int i = 0; i < G.nberths; i++) if (G.berth[i].owner == owner) t += G.berth[i].calls;
     return t;
+}
+
+int act_speed(int owner, int vi, int sp) {
+    if (vi < 0 || vi >= G.nvessels || G.v[vi].owner != owner) return fail("Not your vessel%s", "");
+    if (sp < 0 || sp >= NUM_SP) return fail("Speeds: slow eco normal fast%s", "");
+    G.v[vi].speed = (uint8_t)sp;
+    if (owner == 0) snprintf(EV.msg, sizeof EV.msg, "V%d %s now steams %s (from its next leg)", vi, G.v[vi].name, SP_NAME[sp]);
+    return 1;
+}
+
+int act_drydock(int owner, int vi, int refit) {
+    if (vi < 0 || vi >= G.nvessels || G.v[vi].owner != owner) return fail("Not your vessel%s", "");
+    Vessel *v = &G.v[vi];
+    if (v->state == VS_BUILD) return fail("Still being built%s", "");
+    if (v->state == VS_DOCK) return fail("Already in dry dock%s", "");
+    if (refit && (v->refits & refit)) return fail("That refit is already fitted%s", "");
+    float cost = drydock_cost_k(v) + (refit ? refit_cost_k(v, refit) : 0);
+    if (G.op[owner].cash < cost * 1000.0) return fail("Not enough cash for the yard%s", "");
+    v->pending |= (uint8_t)(refit ? refit : 0) | RF_MAINT;
+    /* a ship in port (not loading) goes straight in; otherwise on its next departure */
+    if (v->state == VS_IDLE || v->state == VS_LAID || v->state == VS_WAIT) {
+        if (v->state == VS_IDLE) v->port = G.lane[v->lane].a;
+        start_dock(v);
+        if (owner == 0) snprintf(EV.msg, sizeof EV.msg, "V%d %s into dry dock now", vi, v->name);
+    } else if (owner == 0) snprintf(EV.msg, sizeof EV.msg, "V%d %s will dry dock after this call", vi, v->name);
+    return 1;
+}
+
+int act_auto_dock(int owner, int vi, int pct) {
+    if (vi < 0 || vi >= G.nvessels || G.v[vi].owner != owner) return fail("Not your vessel%s", "");
+    G.v[vi].auto_dock = (uint8_t)clampi(pct, 0, 90);
+    if (owner == 0) {
+        if (pct) snprintf(EV.msg, sizeof EV.msg, "V%d dry docks itself below %d%% condition", vi, pct);
+        else snprintf(EV.msg, sizeof EV.msg, "V%d: automatic dry dock off", vi);
+    }
+    return 1;
+}
+
+int act_berth_price(int owner, int port, float mult) {
+    if (port < 0 || port >= G.nports) return fail("No such port%s", "");
+    mult = clampf(mult, 0.5f, 2.0f);
+    int n = 0;
+    for (int i = 0; i < G.nberths; i++) if (G.berth[i].port == port && G.berth[i].owner == owner) { G.berth[i].price = mult; n++; }
+    if (!n) return fail("You have no berth at %s", G.port[port].code);
+    if (owner == 0) snprintf(EV.msg, sizeof EV.msg, "Dues at your %d berth%s in %s: x%.2f", n, n > 1 ? "s" : "", G.port[port].code, mult);
+    return 1;
 }

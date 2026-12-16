@@ -45,7 +45,7 @@ branch.
 
 ## New
 
-`src/game.h`, `internal.h`, `world.c`, `econ.c`, `fleet.c`, `book.c`,
+`src/game.h`, `internal.h`, `ui_manage.c`, `world.c`, `econ.c`, `fleet.c`, `book.c`,
 `sim.c`, `ai.c`, `deriv.c`, `news.c` — the whole shipping simulation:
 world generation, economy and calendar, voyages and ports, the order book
 and market maker, pricing, AI operators, options and futures, and news.

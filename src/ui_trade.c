@@ -542,6 +542,37 @@ void run_command(const char *line) {
         act_result(act_layup(0, vi), "Could not lay up");
         return;
     }
+    if (!strcmp(v, "SPEED") && ntok > 2) {   /* speed VESSEL 14 eco */
+        int vi = index_after(&i, "VESSEL", 'V'), sp = -1;
+        for (int k = 0; k < NUM_SP; k++) if (i < ntok && !strcasecmp(tok[i], SP_NAME[k])) sp = k;
+        if (vi < 0 || sp < 0) { ui_msg(C_DN, "speed VESSEL 14 slow|eco|normal|fast"); return; }
+        act_result(act_speed(0, vi, sp), "Speed not changed");
+        return;
+    }
+    if (!strcmp(v, "DRYDOCK") || !strcmp(v, "DOCK") || !strcmp(v, "REFIT")) {   /* refit VESSEL 14 scrubber */
+        int vi = index_after(&i, "VESSEL", 'V'), rf = 0;
+        if (i < ntok) {
+            if (!strncmp(tok[i], "SCRUB", 5)) rf = RF_SCRUB; else if (!strncmp(tok[i], "ENG", 3) || !strncmp(tok[i], "ECO", 3)) rf = RF_ENGINE;
+            else if (!strncmp(tok[i], "COAT", 4) || !strncmp(tok[i], "HULL", 4)) rf = RF_COAT; else if (!strncmp(tok[i], "GEAR", 4) || !strncmp(tok[i], "CRANE", 5)) rf = RF_GEAR;
+            else { ui_msg(C_DN, "refits: scrubber engine coating gear"); return; }
+        }
+        if (vi < 0) { ui_msg(C_DN, "drydock VESSEL 14 | refit VESSEL 14 scrubber|engine|coating|gear"); return; }
+        act_result(act_drydock(0, vi, rf), "No dry dock");
+        return;
+    }
+    if (!strcmp(v, "AUTODOCK")) {   /* autodock VESSEL 14 50 */
+        int vi = index_after(&i, "VESSEL", 'V'); double pct = 0;
+        if (vi < 0 || !num(i, &pct)) { ui_msg(C_DN, "autodock VESSEL 14 50  (0 = off)"); return; }
+        act_result(act_auto_dock(0, vi, (int)pct), "");
+        return;
+    }
+    if (!strcmp(v, "DUES") || !strcmp(v, "PRICE")) {   /* dues RTM 1.2  or  dues RTM 120 */
+        int p = ntok > 1 ? port_code(tok[1]) : -1; double m;
+        if (p < 0 || !num(2, &m)) { ui_msg(C_DN, "dues PORT 1.2  (x0.5-2.0 on your berths)"); return; }
+        if (m > 3) m /= 100;
+        act_result(act_berth_price(0, p, (float)m), "Could not set dues");
+        return;
+    }
     if (!strcmp(v, "INVEST")) {   /* invest crane RTM */
         int kind = ntok > 1 ? project_kind(tok[1]) : -1;
         int p = ntok > 2 ? port_code(tok[2]) : -1;
@@ -586,7 +617,7 @@ void run_command(const char *line) {
         if (l >= 0) { U.lcur = l; U.amode = AM_LANE; U.screen = SCR_ASSET; return; }
         ui_msg(C_DN, "Nothing called %s", ntok > 1 ? tok[1] : ""); return;
     }
-    if (!strcmp(v, "SPEED")) {
+    if (!strcmp(v, "SPEED")) {   /* the clock */
         double s;
         if (is(1, "MAX")) U.speed = NSPEED - 1;
         else if (num(1, &s)) {

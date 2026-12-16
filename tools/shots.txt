@@ -13,24 +13,24 @@ cmd buy FUEL 400
 cmd short HTVI 200
 key 3
 shot docs/screens/03_portfolio.ppm
-key 4
+key 7
 shot docs/screens/04_news.ppm
-key 5
+key l
 shot docs/screens/05_log.ppm
 cmd bid CNTN AS-EU 500 @ 1500 gtc
 cmd buy FUEL 300
 cmd sell FUEL trail 5
-key 6
-shot docs/screens/06_orders.ppm
-key 7
-shot docs/screens/07_operators.ppm
 key 8
+shot docs/screens/06_orders.ppm
+key 9
+shot docs/screens/07_operators.ppm
+key 0
 shot docs/screens/08_economy.ppm
 key v v v
 shot docs/screens/08b_calendar.ppm
-key 9
+key f9
 shot docs/screens/09_saves.ppm
-key 0
+key f1
 shot docs/screens/10_help.ppm
 key f7
 shot docs/screens/12_heatmap.ppm
@@ -41,6 +41,26 @@ shot docs/screens/14_options.ppm
 key 1
 key b
 shot docs/screens/15_ticket.ppm
+key esc
+key 4
+shot docs/screens/23_routes.ppm
+key b
+shot docs/screens/24_routes_buyship.ppm
+key esc
+key 5
+key down
+shot docs/screens/25_fleet.ppm
+key u
+shot docs/screens/26_fleet_drydock.ppm
+key esc
+key r
+shot docs/screens/27_fleet_route.ppm
+key esc
+key 6
+shot docs/screens/28_ports.ppm
+key i
+shot docs/screens/29_ports_invest.ppm
+key esc
 key esc
 key :
 text assign BERTH 3 to VESSEL 14

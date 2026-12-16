@@ -8,8 +8,10 @@
 #include "platform.h"
 #include "settings.h"
 
-enum { SCR_MARKET, SCR_ASSET, SCR_PORT, SCR_NEWS, SCR_LOG, SCR_ORDERS,
-       SCR_OPS, SCR_ECON, SCR_SAVES, SCR_HELP, NUM_SCR,
+/* the ten tabs on keys 1-0, then screens reached by other keys */
+enum { SCR_MARKET, SCR_ASSET, SCR_PORT, SCR_ROUTES, SCR_FLEET, SCR_PORTS, SCR_NEWS, SCR_ORDERS,
+       SCR_OPS, SCR_ECON, NUM_SCR,
+       SCR_LOG = 50, SCR_SAVES, SCR_HELP,
        SCR_MENU = 100, SCR_NEWGAME, SCR_SETTINGS, SCR_CHART, SCR_CHAIN, SCR_HEAT, SCR_ANALYTICS,
        SCR_SCEN, SCR_GOAL, SCR_EDIT };
 
@@ -34,6 +36,8 @@ typedef struct {
     int nscroll, nfilter, lscroll, ltape, osel, opsel, opsort, opsort_rev, opdetail;
     int eco_view, cal_scroll, hpage, ssel;
     int heat_mode, heat_sel;
+    /* management screens */
+    int rsel, rscroll, rsort, rsort_rev, fsel, fscroll, psel2, pscroll2;
     /* menus */
     int menu_sel, ng_sel;
     NewGameOpts ng;
@@ -119,6 +123,12 @@ void scr_menu(void);     int key_menu(int k);
 void scr_newgame(void);  int key_newgame(int k);
 void scr_settings(void); int key_settings(int k);
 int  slot_title(int slot, char *b, int len);
+
+/* ui_manage.c: route, fleet and port management */
+void scr_routes(void);   int key_routes(int k);
+void scr_fleet(void);    int key_fleet(int k);
+void scr_ports(void);    int key_ports(int k);
+int  manage_popup_on(void);
 
 /* ui_extra.c: full chart, options chain, heatmap, analytics */
 void scr_chart(void);    int key_chart(int k);

@@ -113,10 +113,17 @@ typedef struct {
     int16_t reserved;                  /* vessel the owner assigned, -1 none */
     float   calls;                     /* calls this month */
     float   earned;                    /* dues earned this month, $k */
+    float   price;                     /* v1.1: owner's dues multiplier, 0 = 1.0 */
 } Berth;
 
 /* ---- vessels ---- */
-enum { VS_IDLE, VS_WAIT, VS_LOAD, VS_SAIL, VS_LAID, VS_BUILD };
+enum { VS_IDLE, VS_WAIT, VS_LOAD, VS_SAIL, VS_LAID, VS_BUILD, VS_DOCK };
+/* speed setting: 0 is normal so older saves keep their behaviour */
+enum { SP_NORMAL, SP_SLOW, SP_ECO, SP_FAST, NUM_SP };
+extern const char *const SP_NAME[NUM_SP];
+/* refits (bits) and the pending dry-dock flag */
+enum { RF_SCRUB = 1, RF_ENGINE = 2, RF_COAT = 4, RF_GEAR = 8, NUM_RF = 4, RF_MAINT = 0x80 };
+extern const char *const RF_NAME[NUM_RF];
 extern const char *const VS_NAME[];
 typedef struct {
     uint8_t type;                      /* commodity class it carries */
@@ -138,6 +145,13 @@ typedef struct {
     uint8_t lay;                       /* lay up on arrival */
     uint8_t wait_h;                    /* hours waited for a berth this call */
     char    name[12];
+    /* v1.1: ship management (zero in older saves = normal speed, no refits) */
+    uint8_t speed;                     /* SP_* */
+    uint8_t refits;                    /* RF_* bits fitted */
+    uint8_t pending;                   /* RF_* bits + RF_MAINT to do at the next dry dock */
+    uint8_t auto_dock;                 /* dry dock when condition % falls below; 0 off */
+    uint16_t breakdowns;
+    float   maint_k;                   /* maintenance and repairs paid this year, $k */
 } Vessel;
 
 /* ---- capital projects with an investment lag ---- */
@@ -429,6 +443,18 @@ int    act_assign(int owner, int bi, int vi);
 int    act_route(int owner, int vi, int lane);
 int    act_layup(int owner, int vi);
 int    act_invest(int owner, int kind, int port);
+int    act_speed(int owner, int vi, int sp);
+int    act_drydock(int owner, int vi, int refit);   /* refit: RF_* bit or 0 for maintenance only */
+int    act_auto_dock(int owner, int vi, int pct);
+int    act_berth_price(int owner, int port, float mult);  /* all the owner's berths there */
+float  refit_cost_k(const Vessel *v, int rf);
+float  drydock_cost_k(const Vessel *v);
+int    drydock_days(int bits);
+float  berth_mult(const Berth *b);
+float  speed_time(int sp);
+float  speed_fuel(int sp);
+float  vessel_price_k(int type, int size, int newbuild);
+double leg_estimate(int type, int size, int lane, int sp, int refits, float cond, float *days);  /* net $ per leg */
 float  project_cost_k(int kind, int port);
 int    project_days(int kind);
 float  player_utilization(void);

@@ -102,7 +102,9 @@ void vessel_name(char *out, uint32_t h) {
     snprintf(out, 12, "%.4s %s", VS_A[h % 12], VS_B[(h >> 7) % 16]);
 }
 
-const char *const VS_NAME[] = { "idle", "queue", "berth", "at sea", "laid up", "building" };
+const char *const VS_NAME[] = { "idle", "queue", "berth", "at sea", "laid up", "building", "dry dock" };
+const char *const SP_NAME[NUM_SP] = { "normal", "slow", "eco", "fast" };
+const char *const RF_NAME[NUM_RF] = { "Scrubber", "Eco engine", "Hull coating", "Cargo gear" };
 const char *const PJ_NAME[NUM_PJ] = { "Crane", "Warehouse", "Dredging", "Rail link", "New berth", "Newbuild" };
 
 /* ---------- lookups ---------- */
@@ -163,6 +165,8 @@ float vessel_newbuild_k(int type, int size) {
     return CAP[type][size] * COM_BASE[type] * 3.5f / 1000.0f * (1.0f + 0.08f * size);
 }
 
+uint32_t vessel_cap(int type, int size) { return CAP[type % NUM_COM][size & 3]; }
+
 int add_vessel(int owner, int type, int size, int lane) {
     int vi = -1;
     for (int i = 0; i < G.nvessels; i++) if (G.v[i].owner < 0 && G.v[i].state != VS_BUILD) { vi = i; break; }
@@ -181,6 +185,7 @@ int add_vessel(int owner, int type, int size, int lane) {
     v->age = (uint8_t)rnd_int(15);
     v->load = rnd_range(0.75f, 0.95f);
     v->value = vessel_newbuild_k(type, size) * (1.0f - v->age * 0.04f);
+    v->auto_dock = 50;
     vessel_name(v->name, hash32(G.seed ^ (uint32_t)vi * 2654435761u));
     return vi;
 }

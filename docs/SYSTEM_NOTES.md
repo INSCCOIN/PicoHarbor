@@ -100,6 +100,22 @@ reputation, strikes and storms. Berth owners earn the dues of every call.
 `berth_price_k()` prices berths off a 20-day average of the port's slot
 market, damped, so harbour values don't swing with one busy week.
 
+Ship management (v1.1): `Vessel.speed` (`SP_*`, 0 = normal so old saves
+are unchanged) scales sailing time, fuel and wear (`SP_TIME`, `SP_FUEL`,
+`SP_WEAR` at the top of `fleet.c`). `refits` holds fitted `RF_*` bits;
+`pending` holds refits and `RF_MAINT` booked for the next dry dock, which
+starts at departure (or at once if the ship is idle, queued or laid up) as
+state `VS_DOCK`. Worn ships (condition under 0.55) can break down at sea in
+`fleet_hour()`. `leg_estimate()` is the single estimate of a leg's net,
+used by the Routes and Fleet screens; `depart()` books the real one with the
+same `leg_costs()`. To add a refit: an `RF_*` bit below `RF_MAINT`, a name,
+price and yard days (`RF_PCT`, `RF_DAYS`), and its effect.
+
+Berth dues: `Berth.price` is the owner's multiplier (0 = 1.0, see
+`berth_mult()`). Dues are charged at it, `free_berth()` scores cheaper
+berths higher for other operators' ships, and feeder calls pick berths
+weighted by 1/price cubed.
+
 Projects (`Project`, `PJ_*`) are paid up front and finish after
 `project_days()`. To add a project: a `PJ_*` value, `PJ_NAME`, cost and
 days in `project_cost_k()` / `project_days()`, its effect where projects
@@ -163,6 +179,11 @@ and zero-fills the rest; unknown tags are skipped. So:
 - bump `SAVE_VERSION` when a repair step depends on the version.
 
 ## UI
+
+The tabs are `SCR_MARKET` … `SCR_ECON` (keys 1-0); Log, Saves and Help
+sit outside the tab row (`L` on News / `F4`, `F9`, `F1`). The management
+screens live in `ui_manage.c`, with a small modal pick-list popup used for
+buying ships, dry docks and refits, routing and investments.
 
 `ui.c` owns the frame: header, tabs, footer, message line, global keys and
 the clock. Each screen is a `scr_*()` draw function and a `key_*()`

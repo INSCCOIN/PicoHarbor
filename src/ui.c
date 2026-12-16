@@ -281,13 +281,14 @@ void draw_header(void) {
         static const int8_t half[7] = { 1, 2, 3, 3, 3, 2, 1 };
         for (int dy = -3; dy <= 3; dy++) gfx_fill(cx - half[dy + 3], cy + dy, half[dy + 3] * 2 + 1, 1, dc);
     }
-    static const char *tabs[NUM_SCR] = { "Mkt", "Ast", "Port", "News", "Log", "Ord", "Ops", "Eco", "Save", "Help" };
+    static const char *tabs[NUM_SCR] = { "Mkt", "Ast", "Pfo", "Route", "Fleet", "Ports", "News", "Ord", "Ops", "Eco" };
     gfx_rows(1, 1, C_PANEL);
     c = 0;
     for (int i = 0; i < NUM_SCR; i++) {
         if (i == SCR_OPS && !CFG.f_leaders) continue;
         int on = U.screen == i || (i == SCR_ASSET && (U.screen == SCR_CHART || U.screen == SCR_CHAIN))
-              || (i == SCR_MARKET && U.screen == SCR_HEAT) || (i == SCR_PORT && U.screen == SCR_ANALYTICS);
+              || (i == SCR_MARKET && U.screen == SCR_HEAT) || (i == SCR_PORT && U.screen == SCR_ANALYTICS)
+              || (i == SCR_NEWS && U.screen == SCR_LOG);
         int len = (int)strlen(tabs[i]) + 1, x = c * CW, y = ROWY(1);
         char d[2] = { (char)('0' + (i + 1) % 10), 0 };
         if (on) {
@@ -359,15 +360,18 @@ static void draw_footer(void) {
         "Ent:open B/S T:filter O:sort R:rev V:view Q:heat W",
         "</> [ ] V:kind G:chart O:chain B/S A:alert W",
         "Up/Dn Ent X:close P:view A:analytics",
-        "Up/Dn:scroll F:filter Ent:open",
-        "Up/Dn:scroll T:log/tape",
+        "Ent:lane B:buy ship O:sort R:rev",
+        "</>:speed D:dock U:refit R:route L:lay A:auto",
+        "</>:dues B:buy berth I:invest Ent:port",
+        "Up/Dn F:filter Ent:open L:log/tape",
         "Up/Dn X:cancel E:amend Z:cancel all",
         "Up/Dn Ent:detail O:sort R:rev",
         "V:sectors/fuel/curve/calendar/policy",
-        "Up/Dn Ent:load S:save D:delete N:new",
-        "</>:page S:settings",
     };
     const char *h = U.screen < NUM_SCR ? hints[U.screen]
+                  : U.screen == SCR_LOG ? "Up/Dn T:log/tape Esc:news"
+                  : U.screen == SCR_SAVES ? "Up/Dn Ent:load S:save D:delete N:new"
+                  : U.screen == SCR_HELP ? "</>:page S:settings Esc"
                   : U.screen == SCR_CHART ? "</>:day R:range C:candle M:avg B/S Esc"
                   : U.screen == SCR_CHAIN ? "Up/Dn </>:call/put E:expiry +-:lots B W"
                   : U.screen == SCR_HEAT ? "Arrows Ent:open V:view Esc"
@@ -426,6 +430,9 @@ static void draw(void) {
         case SCR_HEAT: scr_heat(); break;
         case SCR_ANALYTICS: scr_analytics(); break;
         case SCR_GOAL: scr_goal(); break;
+        case SCR_ROUTES: scr_routes(); break;
+        case SCR_FLEET: scr_fleet(); break;
+        case SCR_PORTS: scr_ports(); break;
         case SCR_MARKET: scr_market(); break;
         case SCR_ASSET: scr_asset(); break;
         case SCR_PORT: scr_port(); break;
@@ -513,7 +520,7 @@ void features_changed(void) {
 }
 
 int in_game_screen(void) {
-    return U.have_game && (U.screen < NUM_SCR || U.screen == SCR_CHART || U.screen == SCR_CHAIN ||
+    return U.have_game && (U.screen < NUM_SCR || U.screen == SCR_LOG || U.screen == SCR_SAVES || U.screen == SCR_HELP || U.screen == SCR_CHART || U.screen == SCR_CHAIN ||
            U.screen == SCR_HEAT || U.screen == SCR_ANALYTICS || U.screen == SCR_GOAL);
 }
 
@@ -531,11 +538,13 @@ static int global_key(int k) {
         return 1;
     }
     if (k == K_F1) { U.screen = SCR_HELP; return 1; }
+    if (k == K_F9) { U.screen = SCR_SAVES; return 1; }
+    if (k == K_F4) { U.screen = SCR_LOG; return 1; }
     if (k == K_F6) { U.screen = U.screen == SCR_GOAL ? SCR_MARKET : SCR_GOAL; return 1; }
     if (k == K_F7) { U.screen = SCR_HEAT; return 1; }
     if (k == K_F8) { U.screen = SCR_ANALYTICS; return 1; }
     if (k >= '0' && k <= '9') {
-        int sc = k == '0' ? SCR_HELP : k - '1';
+        int sc = k == '0' ? SCR_ECON : k - '1';
         if (sc == SCR_OPS && !CFG.f_leaders) { ui_msg(C_DIM, "The operators league is off in Settings"); return 1; }
         U.screen = sc; return 1;
     }
@@ -574,6 +583,9 @@ void ui_frame(void) {
         if (U.cmd_on) { cmd_key(k); handle_events(); continue; }
         int used = 0;
         switch (U.screen) {
+            case SCR_ROUTES: used = key_routes(k); break;
+            case SCR_FLEET: used = key_fleet(k); break;
+            case SCR_PORTS: used = key_ports(k); break;
             case SCR_MARKET: used = key_market(k); break;
             case SCR_ASSET: used = key_asset(k); break;
             case SCR_PORT: used = key_port(k); break;

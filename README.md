@@ -11,15 +11,21 @@ demand against the ships on each lane: the economic cycle, fuel, storms,
 strikes, canal closures, tariffs, port congestion and the AI operators'
 own trading and fleet decisions all feed in.
 
-You can trade (long, short, options, futures) and operate: buy ships and
-route them, buy berths and collect port dues, and invest in cranes,
-warehouses, dredging and rail links, which take months to finish.
+At heart it is a management game. You run **routes** (choose which cargo
+lanes to serve and with what ships), a **fleet** (speed, maintenance, dry
+docks, refits) and **ports** (your berths, the dues you charge, cranes,
+warehouses, dredging and rail). Behind it sits a full freight market you
+can also trade (long, short, options, futures) to hedge fuel or bet on
+rates.
 
 PicoHarbor reuses PicoMarket's platform code, layout and controls (see
 [docs/REUSED_FROM_PICOMARKET.md](docs/REUSED_FROM_PICOMARKET.md)).
 
 | | | |
 |---|---|---|
+| ![routes](docs/screens/23_routes.png) | ![buy a ship](docs/screens/24_routes_buyship.png) | ![fleet](docs/screens/25_fleet.png) |
+| ![dry dock and refits](docs/screens/26_fleet_drydock.png) | ![reroute](docs/screens/27_fleet_route.png) | ![ports](docs/screens/28_ports.png) |
+| ![invest](docs/screens/29_ports_invest.png) | | |
 | ![menu](docs/screens/00_menu.png) | ![market](docs/screens/01_market.png) | ![asset](docs/screens/02_asset.png) |
 | ![portfolio](docs/screens/03_portfolio.png) | ![news](docs/screens/04_news.png) | ![log](docs/screens/05_log.png) |
 | ![orders](docs/screens/06_orders.png) | ![operators](docs/screens/07_operators.png) | ![economy](docs/screens/08_economy.png) |
@@ -33,6 +39,46 @@ The screenshots are made by the desktop harness from the real game code
 (`tools/shots.sh`).
 
 ## Features
+
+### Management (new in v1.1)
+
+- **Route manager (`4`).** Every cargo lane side by side: spot rate and
+  its move, utilisation (cargo against ships), your ships and your rivals',
+  and what a mid-size ship of yours would net **per day** there. Sort by
+  profit, utilisation, rate move or your ships. `B` opens a buy list for
+  that route: feeder, mid, large or mega, used (sails now) or newbuild
+  (240 days), each with its price and expected net per day. `Enter` opens
+  the lane in detail.
+- **Fleet manager (`5`).** One line per ship: route, where it is and
+  when it arrives, speed, condition, profit this year. For the selected
+  ship it shows refits, breakdowns, late calls, yard spending, and what it
+  would net a day at each speed.
+  - **Speed** (`←` `→`): slow, eco, normal or fast. Slow steaming takes
+    35% longer but burns less than half the fuel; fast is 12% quicker and
+    burns 45% more. Cheap fuel favours speed; expensive fuel favours slow.
+    Faster ships also wear faster.
+  - **Maintenance.** Ships wear as they sail. Below 55% condition they
+    can **break down at sea**: two to five days late, a repair bill and a
+    hit to your reliability (which fills your ships). `D` books a **dry
+    dock** (about 12 days, cost rising with age and wear) that restores
+    condition. `A` sets an **automatic dry dock** threshold (off, 35-65%).
+  - **Refits** (`U`), fitted during a dry dock: scrubber (fuel -12%), eco
+    engine (fuel -15%), hull coating (wear -40%) and cargo gear (25%
+    faster port calls).
+  - **Routing** (`R`): a list of lanes for that cargo with utilisation,
+    sailing days and net a day; the ship repositions after its call.
+    `L` lays up or reactivates, `X` twice sells.
+- **Port manager (`6`).** Ports where you own berths first, then the
+  rest: berths, cranes, congestion, queue, your berths, your **dues
+  multiplier** and dues earned this month. `←` `→` set the dues on your
+  berths at that port (x0.5 to x2.0): ships and feeder traffic pick cheaper
+  berths, so higher dues earn more per call but win fewer calls. `B` buys a
+  public berth, `I` invests (cranes, warehouse, dredging, rail, a new
+  berth, with cost and build time), `X` twice sells a berth.
+- AI operators manage their ships the same way: they slow down when fuel
+  is dear or a lane is oversupplied, and dry dock worn ships.
+
+### The world and the market
 
 - **A seeded world.** 8 to 24 ports in eight regions, up to 12 lanes
   between them, 12 to 40 AI operators. The same seed and sizes always give
@@ -139,7 +185,11 @@ The screenshots are made by the desktop harness from the real game code
 | `Space` | Pause or resume the clock |
 | `+` / `-` | Speed up or slow down (x0.25 … x100, MAX) |
 | `.` `F2` `F3` | Step 1 hour (paused), 1 day, 1 week |
-| `1`…`9`, `0` | Market, Asset, Portfolio, News, Log, Orders, Operators, Economy, Saves, Help |
+| `1`…`9`, `0` | Market, Asset, Portfolio, **Routes**, **Fleet**, **Ports**, News, Orders, Operators, Economy |
+| `←` `→` | On Fleet: ship speed. On Ports: your berth dues |
+| `D` `U` `R` `L` `A` | On Fleet: dry dock, refit, reroute, lay up, auto dry dock |
+| `B` / `I` | On Routes: buy a ship for that route. On Ports: buy a berth / invest |
+| `L` | On News: the log and the trade tape (`F4` too) |
 | `↑` `↓` `Enter` | Move through lists and open items. `Esc` goes back |
 | `B` / `S` | Order ticket to buy or sell (sell = short when flat) |
 | `T` `O` `R` | On lists: filter, sort, reverse the sort |
@@ -148,7 +198,7 @@ The screenshots are made by the desktop harness from the real game code
 | `W` | Add to / remove from the watchlist |
 | `X` (twice) | On Portfolio: close a position or sell a ship/berth |
 | `:` or `/` or `Tab` | Command line (`help` lists commands; `↑` `↓` recall) |
-| `F1` | Help |
+| `F1` / `F9` | Help / Saves |
 | `F5` | Quick save |
 | `F6` | Scenario goal and progress |
 | `F7` / `Q` | Heatmap (day change, port congestion, lane utilisation) |
@@ -169,6 +219,9 @@ buy vessel CNTN AS-EU [feeder|mid|large|mega] [new]
 sell vessel 14    route VESSEL 14 AS-US    layup 14
 buy berth RTM     sell berth 3   assign BERTH 3 to VESSEL 14
 invest crane|warehouse|dredge|rail|berth RTM
+speed VESSEL 14 slow|eco|normal|fast     dues RTM 1.2   (your berths there)
+drydock VESSEL 14    refit VESSEL 14 scrubber|engine|coating|gear
+autodock VESSEL 14 50   (0 = off)
 goto TK|PORT|LANE|V14    chart TK    chain TK    heat    watch TK
 speed 8 | speed max    step 3d | step 12h | step 1w    pause    run
 goal    save 2    load 2    help
@@ -215,15 +268,15 @@ make -j
 For a Pico 2 W pass `-DPICO_BOARD=pico2_w`.
 
 The build also copies the firmware to `dist/` with the version in the
-name, e.g. `dist/picoharbor-v1.0.1.uf2`. The version lives in the `VERSION`
+name, e.g. `dist/picoharbor-v1.1.0.uf2`. The version lives in the `VERSION`
 file (shown on the main menu and the start-up screen): bump it for each
 release.
 
 To flash: hold **BOOTSEL** on the Pico 2 while plugging it into USB, then
-copy `dist/picoharbor-v1.0.1.uf2` (prebuilt in this repository) onto the
+copy `dist/picoharbor-v1.1.0.uf2` (prebuilt in this repository) onto the
 drive that appears.
 
-If something doesn't work, flash `dist/picoharbor_diag-v1.0.1.uf2`: it fills the
+If something doesn't work, flash `dist/picoharbor_diag-v1.1.0.uf2`: it fills the
 screen red then green, runs numbered checks (SD card, heap, a test world),
 beeps, and shows the code of each key you press.
 
@@ -234,9 +287,9 @@ Pinout (ClockworkPi's PicoCalc examples, as in PicoMarket):
 - keyboard: I2C1 at 0x1F, GP6/7
 - speakers: PWM on GP26/27
 
-Memory use (Pico SDK 2.1.1, GCC 13): about 250 KB of code; about 248 KB of
-static RAM (the game state is 178 KB, the 4-bit framebuffer 50 KB), which
-leaves about 260 KB of heap. The build fails if the heap would drop below
+Memory use (Pico SDK 2.1.1, GCC 13): about 270 KB of code; about 253 KB of
+static RAM (the game state is about 180 KB, the 4-bit framebuffer 50 KB), which
+leaves about 255 KB of heap. The build fails if the heap would drop below
 4 KB.
 
 ## Desktop harness (tests and screenshots)
@@ -255,7 +308,9 @@ The harness stands in for the SD card with a folder, `sdcard/PicoHarbor/`
 
 The self-test checks world generation at every size, determinism, market,
 limit, short/cover, trailing and TWAP orders, borrow fees, options, buying
-ships and berths, assigning and investing, the save/load round trip and
+ships and berths, assigning and investing, speed against fuel price,
+breakdowns of worn ships, dry docks and refits, automatic dry docks,
+berth dues winning or losing calls, the save/load round trip and
 deterministic replay after a load, all five scenarios, share-code round
 trips, and a two-year run with 24 ports and 40 operators.
 
