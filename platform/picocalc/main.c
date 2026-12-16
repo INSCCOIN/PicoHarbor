@@ -371,7 +371,7 @@ static void kbd_light(uint8_t v) {
 /* ---------------- step-by-step check (also run before the game) ---------------- */
 static int drow = 1;
 static volatile const char *boot_stage = "start";
-#define BUILD_TAG "build 1"
+#define BUILD_TAG "v" PICOHARBOR_VERSION
 static const char *as_file, *as_func, *as_expr; static int as_line;
 extern char end, __StackLimit;
 static int heap_used(void) { extern void *_sbrk(int); return (int)((char *)_sbrk(0) - &end); }

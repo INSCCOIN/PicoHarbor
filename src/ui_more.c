@@ -5,6 +5,9 @@
 #include <math.h>
 #include "ui.h"
 #include "internal.h"
+#ifndef PICOHARBOR_VERSION
+#define PICOHARBOR_VERSION "dev"
+#endif
 
 /* ===================== 7 OPERATORS ===================== */
 static int oplist[MAX_OPS];
@@ -446,7 +449,7 @@ void scr_menu(void) {
     char info[64]; plat_fs_info(info, sizeof info);
     gfx_text(1, 24, info, C_DIM, -1);
     draw_keys(0, 25, "Up/Dn Ent:choose");
-    gfx_textf(44, 25, C_DARK, -1, "v1.0");
+    gfx_textf(44, 25, C_DARK, -1, "v%s", PICOHARBOR_VERSION);
 }
 
 int key_menu(int k) {

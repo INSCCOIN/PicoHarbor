@@ -214,10 +214,16 @@ make -j
 
 For a Pico 2 W pass `-DPICO_BOARD=pico2_w`.
 
-To flash: hold **BOOTSEL** on the Pico 2 while plugging it into USB, then
-copy `build/picoharbor.uf2` onto the drive that appears.
+The build also copies the firmware to `dist/` with the version in the
+name, e.g. `dist/picoharbor-v1.0.1.uf2`. The version lives in the `VERSION`
+file (shown on the main menu and the start-up screen): bump it for each
+release.
 
-If something doesn't work, flash `build/picoharbor_diag.uf2`: it fills the
+To flash: hold **BOOTSEL** on the Pico 2 while plugging it into USB, then
+copy `dist/picoharbor-v1.0.1.uf2` (prebuilt in this repository) onto the
+drive that appears.
+
+If something doesn't work, flash `dist/picoharbor_diag-v1.0.1.uf2`: it fills the
 screen red then green, runs numbered checks (SD card, heap, a test world),
 beeps, and shows the code of each key you press.
 

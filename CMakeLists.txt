@@ -13,6 +13,10 @@ project(picoharbor C CXX ASM)
 set(CMAKE_C_STANDARD 11)
 pico_sdk_init()
 
+# one version for the game, the menu and the dist/ file names: bump VERSION per release
+file(STRINGS ${CMAKE_CURRENT_LIST_DIR}/VERSION PICOHARBOR_VERSION LIMIT_COUNT 1)
+add_compile_definitions(PICOHARBOR_VERSION="${PICOHARBOR_VERSION}")
+
 file(GLOB GAME_SRC ${CMAKE_CURRENT_LIST_DIR}/src/*.c)
 set(PICO_SRC platform/picocalc/main.c platform/picocalc/sd_spi.c platform/picocalc/diskio.c
              third_party/fatfs/ff.c third_party/fatfs/ffunicode.c)
@@ -43,3 +47,11 @@ pico_enable_stdio_usb(picoharbor_diag 0)
 pico_enable_stdio_uart(picoharbor_diag 0)
 target_link_options(picoharbor_diag PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/platform/picocalc/heap_check.ld)
 pico_add_extra_outputs(picoharbor_diag)
+
+# copy the firmware to dist/ with the version in its name
+foreach(t picoharbor picoharbor_diag)
+  add_custom_command(TARGET ${t} POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_CURRENT_SOURCE_DIR}/dist
+    COMMAND ${CMAKE_COMMAND} -E copy ${CMAKE_CURRENT_BINARY_DIR}/${t}.uf2
+            ${CMAKE_CURRENT_SOURCE_DIR}/dist/${t}-v${PICOHARBOR_VERSION}.uf2)
+endforeach()
