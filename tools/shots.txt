@@ -1,0 +1,64 @@
+# Scripted screenshots: run from the repo root
+#   platform/desktop/picoharbor_host --script tools/shots.txt
+shot docs/screens/00_menu.ppm
+world 7 14 20 2 3
+ticks 1440
+shot docs/screens/01_market.ppm
+key 2
+shot docs/screens/02_asset.ppm
+key g
+shot docs/screens/11_chart.ppm
+key esc
+cmd buy FUEL 400
+cmd short HTVI 200
+key 3
+shot docs/screens/03_portfolio.ppm
+key 4
+shot docs/screens/04_news.ppm
+key 5
+shot docs/screens/05_log.ppm
+cmd bid CNTN AS-EU 500 @ 1500 gtc
+cmd buy FUEL 300
+cmd sell FUEL trail 5
+key 6
+shot docs/screens/06_orders.ppm
+key 7
+shot docs/screens/07_operators.ppm
+key 8
+shot docs/screens/08_economy.ppm
+key v v v
+shot docs/screens/08b_calendar.ppm
+key 9
+shot docs/screens/09_saves.ppm
+key 0
+shot docs/screens/10_help.ppm
+key f7
+shot docs/screens/12_heatmap.ppm
+key f8
+shot docs/screens/13_analytics.ppm
+cmd chain FUEL
+shot docs/screens/14_options.ppm
+key 1
+key b
+shot docs/screens/15_ticket.ppm
+key esc
+key :
+text assign BERTH 3 to VESSEL 14
+shot docs/screens/16_command.ppm
+key esc
+theme 1
+shot docs/screens/17_theme_green.ppm
+theme 3
+shot docs/screens/18_theme_synthwave.ppm
+theme 0
+scenario 0
+key f6
+shot docs/screens/19_goal.ppm
+key esc
+scenlist
+shot docs/screens/20_scenarios.ppm
+key esc
+key m
+shot docs/screens/21_menu_ingame.ppm
+key down down down enter
+shot docs/screens/22_settings.ppm

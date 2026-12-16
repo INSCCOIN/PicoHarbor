@@ -1,0 +1,24 @@
+# PicoHarbor scenario. Edit freely; unknown keys are ignored.
+name=Canal Gamble
+desc1=Suez is shut for six weeks. Long-haul rates
+desc2=spike, then fall. Ride the cycle both ways.
+code=6KFAA-AACCL-FUJK9-SBAAJ
+seed=2718
+cash=40000000
+ports=16
+operators=20
+fuel=1
+congestion=1
+cycle=1
+hype=0
+disruption=1
+harbor=1
+fleet=2
+goal=end
+target=125
+months=6
+rules=
+floor=0
+tried=0
+won=0
+best=0.00

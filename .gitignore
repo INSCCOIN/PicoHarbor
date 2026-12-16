@@ -1,0 +1,4 @@
+build/
+platform/desktop/picoharbor_host
+sdcard/
+*.ppm

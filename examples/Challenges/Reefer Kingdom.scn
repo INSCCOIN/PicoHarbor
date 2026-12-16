@@ -1,0 +1,24 @@
+# PicoHarbor scenario. Edit freely; unknown keys are ignored.
+name=Reefer Kingdom
+desc1=Food demand is booming. Build a reefer fleet
+desc2=and own the berths it calls at. No shorting.
+code=EKJAA-AAUBB-AAKFZ-TNAA2
+seed=4242
+cash=60000000
+ports=14
+operators=16
+fuel=0
+congestion=0
+cycle=0
+hype=0
+disruption=0
+harbor=2
+fleet=2
+goal=assets
+target=220
+months=18
+rules=noshort,
+floor=0
+tried=0
+won=0
+best=0.00
