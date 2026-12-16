@@ -277,6 +277,20 @@ static int selftest(void) {
     float m0 = G.co[0].morale; days(30);
     CHECK(G.co[0].wage == 4 && G.co[0].morale > m0, "premium wages lift morale %.0f -> %.0f", m0, G.co[0].morale);
 
+    printf("admin commands\n");
+    run_command(".cash 123m");
+    CHECK(fabs(G.co[0].cash - 123e6) < 1, "'.cash 123m' (%s)", U.msg);
+    int ns = my_ships(); run_command(".ship tank large RTM");
+    CHECK(my_ships() == ns + 1, "'.ship tank large RTM' (%s)", U.msg);
+    run_command(".event canal suez 10");
+    CHECK(G.ec.choke[CK_SUEZ] > 0, "'.event canal suez 10' closes Suez");
+    run_command(".clear");
+    CHECK(G.ec.choke[CK_SUEZ] == 0, "'.clear' reopens it");
+    int day0 = G.day; run_command(".day 1000");
+    CHECK(G.day == 999 || G.game_over, "'.day 1000' runs the clock from day %d", day0 + 1);
+    run_command(".nonsense");
+    CHECK(strstr(U.msg, "Unknown") != NULL, "unknown admin command reported");
+
     printf("save / load\n");
     CHECK(save_game(3), "save slot 3");
     uint32_t hs = state_hash(); int32_t dd = G.day;

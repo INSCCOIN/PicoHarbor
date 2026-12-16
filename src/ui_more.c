@@ -133,7 +133,7 @@ static const char *const HELP[][21] = {
       "order cont mid eco SHA    take C4    wage 3",
       "berth buy RTM   dues RTM 1.2   invest crane RTM",
       "borrow 10m   repay 5m   step 3d   clock 8   save 2",
-      "",
+      "Admin: start with a period, .help lists them",
       "Saves: PicoHarbor/save1-8.phs, autosave.phs.",
       "Settings: PicoHarbor/settings.config (S here).",
       "",

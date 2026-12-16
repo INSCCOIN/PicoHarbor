@@ -11,7 +11,8 @@
  *   berth buy RTM | berth sell RTM | dues RTM 1.2
  *   invest crane|warehouse|dredge|rail|berth RTM
  *   borrow 10m | repay 5m | wage 0-4
- *   step 3d | step 12h | clock 8 | save 2 | load 2 | help */
+ *   step 3d | step 12h | clock 8 | save 2 | load 2 | help
+ * A leading period runs an admin command (ui_admin.c): .cash 50m */
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -181,16 +182,19 @@ static const char *const HELPTXT[] = {
     "order cont mid eco SHA | take C4 | wage 3",
     "berth buy RTM | dues RTM 1.2 | invest crane RTM",
     "borrow 10m | repay 5m | step 3d | clock 8 | save 2",
+    "admin: start with a period, .help lists them",
 };
 
 void run_command(const char *line) {
+    while (*line == ' ') line++;
+    if (*line == '.') { admin_command(line + 1); return; }   /* admin: ".cash 50m" */
     tokenize(line);
     if (!ntok) return;
     double v;
     EV.msg[0] = 0;
     if (is(0, "HELP") || is(0, "?")) {
         static int page;
-        ui_msg(C_HI, "%s", HELPTXT[page++ % 6]);
+        ui_msg(C_HI, "%s", HELPTXT[page++ % 7]);
         return;
     }
     if (is(0, "ROUTE")) {

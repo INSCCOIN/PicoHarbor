@@ -153,6 +153,28 @@ borrow 10m | repay 5m | wage 0-4
 step 3d | step 12h | clock 8 | save 2 | load 2 | help
 ```
 
+### Admin commands
+
+Start a command with a period to use the admin tools (a sandbox toolbox;
+nothing marks the save). `.help` pages through them.
+
+```
+money   .cash 50m | .cash +10m     .debt 0     .rate 2
+ships   .ship cont mega [eco|fast] [SHA]   (ready at once)
+        .deliver (all newbuilds, nothing more to pay)
+        .fix #3|all    .refit #3|all [scrubber|coating|gear|all]    .age #3 0
+world   .fuel 300      .clear (end all events)
+        .event strike RTM [days] | storm EU | canal suez|panama|hormuz|malacca
+             | tariff AS EU | sanctions ME | peak | opec
+        .cargo SHA RTM x5 (more cargo waiting)     .day 400 (run to day 400)
+rivals  .bankrupt #2|NAME    .rival add [liner|bulk|tanker|reefer|tramp|lowcost]
+        .rival remove #2|NAME
+ports   .berth RTM 3 (free berths)    .port RTM cranes|depth|rail|fee|rep N
+toggles .god (no running costs)       .reveal (all coming events)
+```
+
+Regions: US EU AS ME SA AF IN OC. Rivals by league rank (`#2`) or name.
+
 Ships are numbered as on the Fleet screen (`#3`) or named; routes as on the
 Routes screen (`R2`); ports by their code.
 
@@ -190,15 +212,15 @@ make -j
 For a Pico 2 W pass `-DPICO_BOARD=pico2_w`.
 
 The build also copies the firmware to `dist/` with the version in the
-name, e.g. `dist/picoharbor-v2.0.0.uf2`. The version lives in the `VERSION`
+name, e.g. `dist/picoharbor-v2.1.0.uf2`. The version lives in the `VERSION`
 file (shown on the main menu and the start-up screen): bump it for each
 release.
 
 To flash: hold **BOOTSEL** on the Pico 2 while plugging it into USB, then
-copy `dist/picoharbor-v2.0.0.uf2` (prebuilt in this repository) onto the
+copy `dist/picoharbor-v2.1.0.uf2` (prebuilt in this repository) onto the
 drive that appears.
 
-If something doesn't work, flash `dist/picoharbor_diag-v2.0.0.uf2`: it fills
+If something doesn't work, flash `dist/picoharbor_diag-v2.1.0.uf2`: it fills
 the screen red then green, runs numbered checks (SD card, heap, a test
 world), beeps, and shows the code of each key you press.
 

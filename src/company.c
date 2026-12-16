@@ -30,8 +30,11 @@ static const float WAGE_X[5] = { 0.75f, 0.9f, 1.0f, 1.15f, 1.35f };
 static const float CREW_BASE[NUM_SZ] = { 5500, 7000, 8500, 10000 };
 static const uint8_t STRAT_HULL[NUM_STRAT] = { HT_CONT, HT_BULK, HT_TANK, HT_REEF, HT_MPP, HT_CONT };
 
+int admin_god;
+
 void pay(int co, int line, double usd) {
     if (co < 0 || co >= MAX_COS) return;
+    if (admin_god && co == 0 && usd < 0) return;   /* admin: no running costs */
     G.co[co].cash += usd;
     G.co[co].pl_m[line % NUM_PL] += (float)usd;
 }
@@ -130,6 +133,8 @@ static void ai_place(int i, int si) {
     else if (s->state == VS_IDLE) act_layup(i, si);   /* nothing pays: lay it up and look again later */
 }
 
+static char avoid_name[20];   /* the line being replaced: its successor needs another name */
+
 void ai_init(int i, int strat) {
     Company *c = &G.co[i];
     memset(c, 0, sizeof *c);
@@ -141,6 +146,7 @@ void ai_init(int i, int strat) {
         co_name(nm, hash32(G.seed * 977u + (uint32_t)i * 131u + (uint32_t)G.day * 7u + (uint32_t)tries));
         int dup = 0;
         for (int j = 0; j < G.ncos; j++) if (j != i && G.co[j].active && !strcmp(G.co[j].name, nm)) dup = 1;
+        if (!strcmp(nm, avoid_name)) dup = 1;
         if (!dup) break;
     }
     memcpy(c->name, nm, sizeof c->name);
@@ -167,9 +173,10 @@ void ai_init(int i, int strat) {
     c->start = c->peak = c->eq_month = net_worth(i);
 }
 
-static void ai_replace(int i) {
+void ai_replace(int i) {
     Company *c = &G.co[i];
     char old[20]; memcpy(old, c->name, sizeof old);
+    memcpy(avoid_name, old, sizeof avoid_name);
     for (int s = 0; s < G.nships; s++) if (G.s[s].owner == i) { ship_unload_all(s); if (G.s[s].berth >= 0) G.berth[G.s[s].berth].ship = -1; G.s[s].owner = -1; }
     for (int b = 0; b < G.nberths; b++) if (G.berth[b].owner == i) { G.berth[b].owner = -1; G.berth[b].price = 0; }
     for (int r = 0; r < MAX_ROUTES; r++) if (G.r[r].owner == i) G.r[r].active = 0;
@@ -177,6 +184,7 @@ static void ai_replace(int i) {
     uint8_t gen = c->gen;
     ai_init(i, rnd_int(NUM_STRAT));
     c->gen = (uint8_t)(gen + 1);
+    avoid_name[0] = 0;
     news_add(-1, NW_RIVAL, "%s goes bust; %s enters", old, c->name);
 }
 
@@ -297,4 +305,14 @@ void companies_month(void) {
     }
     for (int b = 0; b < G.nberths; b++) G.berth[b].calls = G.berth[b].earned = 0;
     (void)co_ports_ok;
+}
+
+/* admin: a rival leaves the game, its ships, berths and routes freed */
+void ai_remove(int i) {
+    for (int s = 0; s < G.nships; s++) if (G.s[s].owner == i) { ship_unload_all(s); if (G.s[s].berth >= 0) G.berth[G.s[s].berth].ship = -1; G.s[s].owner = -1; }
+    for (int b = 0; b < G.nberths; b++) if (G.berth[b].owner == i) { G.berth[b].owner = -1; G.berth[b].price = 0; }
+    for (int r = 0; r < MAX_ROUTES; r++) if (G.r[r].owner == i) G.r[r].active = 0;
+    for (int k = 0; k < MAX_CONTRACTS; k++) if (G.ct[k].owner == i) G.ct[k].active = 0;
+    news_add(-1, NW_RIVAL, "%s leaves the trade", G.co[i].name);
+    G.co[i].active = 0;
 }

@@ -130,7 +130,7 @@ probability (0 News, V twice).
 `ui.c`: frame loop, clock, header, tabs, footer, global keys, sound, the
 player's ship/route numbering. Screens: `ui_company.c` (1, 8, 9, 0),
 `ui_routes.c` (2 and the editor, 7 map), `ui_fleet.c` (3, 4), `ui_ports.c`
-(5, 6), `ui_more.c` (saves, help, menu, new game, settings), `ui_cmd.c`
+(5, 6), `ui_admin.c` (admin commands: a leading `.` on the command line), `ui_more.c` (saves, help, menu, new game, settings), `ui_cmd.c`
 (pick list popup, command line). Each screen is a `scr_*` draw function and
 a `key_*` handler returning 1 when it used the key.
 

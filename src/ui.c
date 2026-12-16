@@ -7,6 +7,7 @@
 #include <stdarg.h>
 #include <math.h>
 #include "ui.h"
+#include "internal.h"
 
 UI U;
 
@@ -292,6 +293,7 @@ void start_world(void) {
     U.rsel = U.fsel = U.psel = U.dsel = U.vsel = 0;
     U.rscroll = U.fscroll = U.pscroll = U.dscroll = U.nscroll = 0;
     U.redit = -1; U.fdetail = U.pdetail = U.vdetail = 0;
+    admin_god = admin_reveal = 0;   /* admin toggles last for one game */
     U.map_route = -1; U.confirm_sell = -1;
     U.running = 0;
     U.last_day_autosave = G.day;

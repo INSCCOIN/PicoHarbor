@@ -151,9 +151,11 @@ void cal_schedule(void) {
     }
 }
 
+int admin_reveal;
+
 int event_visible(const Event *e) {
     if (e->done || !e->dur) return 0;
-    if (e->active) return 1;
+    if (e->active || admin_reveal) return 1;
     return e->known && e->start - G.day <= LEAD[e->kind];
 }
 
@@ -272,4 +274,27 @@ void econ_day(void) {
     /* interest rates drift slowly toward 4% */
     e->rate = clampf(e->rate + (0.04f - e->rate) * 0.002f, 0, 0.12f);
     e->peak_season = season_factor(G.day) - 1;
+}
+
+/* ---------- admin: events on demand ---------- */
+int admin_event(int kind, int target, int days) {
+    Event *e = ev_slot();
+    if (!e) return 0;
+    e->kind = (uint8_t)kind; e->target = (uint8_t)target; e->sev = 3; e->known = 1; e->prob = 100;
+    e->dir = 1; e->start = (int16_t)G.day; e->dur = (int16_t)(days > 0 ? days : 10);
+    event_start(e);
+    if (kind == EV_STORM) G.ec.storm[target] = 1;
+    return e->active;
+}
+
+int admin_clear_events(void) {
+    int n = 0;
+    for (int i = 0; i < MAX_EVENTS; i++) {
+        Event *e = &G.ev[i];
+        if (e->active) { event_end(e); n++; }
+        else if (!e->done && e->dur) { e->done = 1; n++; }
+    }
+    for (int r = 0; r < NUM_REG; r++) G.ec.storm[r] = 0;
+    for (int p = 0; p < G.nports; p++) G.port[p].strike_days = G.port[p].storm_days = 0;
+    return n;
 }
